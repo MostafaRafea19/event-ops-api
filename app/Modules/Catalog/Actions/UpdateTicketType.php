@@ -45,17 +45,22 @@ final class UpdateTicketType
                 $locked->base_price_minor = (int) $data['base_price_minor'];
             }
 
-            if (array_key_exists('sales_starts_at', $data)) {
-                $locked->sales_starts_at = $data['sales_starts_at'] !== null
-                    ? Carbon::parse((string) $data['sales_starts_at'])->utc()
-                    : null;
+            $salesStartsAt = array_key_exists('sales_starts_at', $data)
+                ? ($data['sales_starts_at'] !== null ? Carbon::parse((string) $data['sales_starts_at'])->utc() : null)
+                : $locked->sales_starts_at?->copy()->utc();
+
+            $salesEndsAt = array_key_exists('sales_ends_at', $data)
+                ? ($data['sales_ends_at'] !== null ? Carbon::parse((string) $data['sales_ends_at'])->utc() : null)
+                : $locked->sales_ends_at?->copy()->utc();
+
+            if ($salesStartsAt !== null && $salesEndsAt !== null && $salesEndsAt->lessThanOrEqualTo($salesStartsAt)) {
+                throw ValidationException::withMessages([
+                    'sales_ends_at' => ['The sales end time must be after the sales start time.'],
+                ]);
             }
 
-            if (array_key_exists('sales_ends_at', $data)) {
-                $locked->sales_ends_at = $data['sales_ends_at'] !== null
-                    ? Carbon::parse((string) $data['sales_ends_at'])->utc()
-                    : null;
-            }
+            $locked->sales_starts_at = $salesStartsAt;
+            $locked->sales_ends_at = $salesEndsAt;
 
             $locked->save();
 

@@ -3,11 +3,14 @@
 declare(strict_types=1);
 
 use App\Models\User;
+use App\Modules\Catalog\Actions\UpdateEvent;
 use App\Modules\Catalog\Models\Event;
 use App\Modules\Catalog\Models\TicketType;
 use App\Modules\Tenancy\Actions\CreateAdminToken;
 use App\Modules\Tenancy\Enums\TenantRole;
 use App\Modules\Tenancy\Models\Tenant;
+use Illuminate\Database\Events\QueryExecuted;
+use Illuminate\Support\Facades\DB;
 
 it('allows an operator to create, read, update, and delete events in their tenant', function (): void {
     $tenant = Tenant::factory()->create(['default_currency' => 'USD']);
@@ -132,4 +135,23 @@ it('blocks changing event currency once ticket types exist', function (): void {
         ->patchJson("/api/v1/admin/events/{$event->id}", ['title' => 'Updated Title', 'currency' => 'EUR'])
         ->assertOk()
         ->assertJsonPath('data.title', 'Updated Title');
+});
+
+it('locks the event row with FOR UPDATE before checking ticket types during UpdateEvent', function (): void {
+    $tenant = Tenant::factory()->create();
+    $event = Event::factory()->for($tenant)->create(['currency' => 'USD']);
+
+    $queries = [];
+    DB::listen(static function (QueryExecuted $query) use (&$queries): void {
+        $queries[] = strtolower($query->sql);
+    });
+
+    (new UpdateEvent)->handle($event, ['currency' => 'EUR']);
+
+    $hasForUpdateLock = array_any(
+        $queries,
+        static fn (string $sql): bool => str_contains($sql, 'from') && str_contains($sql, 'events') && str_contains($sql, 'for update'),
+    );
+
+    expect($hasForUpdateLock)->toBeTrue();
 });

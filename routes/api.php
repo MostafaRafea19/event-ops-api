@@ -6,6 +6,9 @@ use App\Modules\Catalog\Http\Controllers\Admin\EventController as AdminEventCont
 use App\Modules\Catalog\Http\Controllers\Admin\PriceRuleController as AdminPriceRuleController;
 use App\Modules\Catalog\Http\Controllers\Admin\TicketTypeController as AdminTicketTypeController;
 use App\Modules\Catalog\Http\Controllers\Partner\EventController as PartnerEventController;
+use App\Modules\Ordering\Http\Controllers\Admin\OrderController as AdminOrderController;
+use App\Modules\Ordering\Http\Controllers\Admin\SalesSummaryController as AdminSalesSummaryController;
+use App\Modules\Ordering\Http\Controllers\Partner\OrderController as PartnerOrderController;
 use App\Modules\Tenancy\Http\Controllers\Admin\MeController;
 use App\Modules\Tenancy\Http\Controllers\Admin\PartnerTokenController;
 use App\Modules\Tenancy\Http\Controllers\Admin\TenantController;
@@ -45,6 +48,11 @@ Route::prefix('v1')->group(function (): void {
                     ->whereNumber(['event', 'priceRule']);
                 Route::delete('/events/{event}/price-rules/{priceRule}', [AdminPriceRuleController::class, 'destroy'])
                     ->whereNumber(['event', 'priceRule']);
+
+                Route::get('/orders', [AdminOrderController::class, 'index']);
+                Route::get('/orders/{order}', [AdminOrderController::class, 'show'])->whereNumber('order');
+                Route::post('/orders/{order}/cancel', [AdminOrderController::class, 'cancel'])->whereNumber('order');
+                Route::get('/sales-summary', AdminSalesSummaryController::class);
             });
 
         Route::prefix('partner')
@@ -55,6 +63,10 @@ Route::prefix('v1')->group(function (): void {
                 Route::get('/events/{event}/availability', [PartnerEventController::class, 'availability'])
                     ->whereNumber('event')
                     ->middleware('ability:events:read');
+                Route::post('/orders', [PartnerOrderController::class, 'store'])->middleware('ability:orders:write');
+                Route::get('/orders/{order}', [PartnerOrderController::class, 'show'])
+                    ->whereNumber('order')
+                    ->middleware('ability:orders:read');
             });
     });
 });

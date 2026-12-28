@@ -8,6 +8,7 @@ use App\Models\User;
 use App\Modules\Catalog\Models\Event;
 use App\Modules\Catalog\Models\PriceRule;
 use App\Modules\Catalog\Models\TicketType;
+use App\Modules\Ordering\Models\Order;
 use Database\Factories\TenantFactory;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
@@ -69,6 +70,14 @@ final class Tenant extends Model
     public function priceRules(): HasMany
     {
         return $this->hasMany(PriceRule::class);
+    }
+
+    /**
+     * @return HasMany<Order, $this>
+     */
+    public function orders(): HasMany
+    {
+        return $this->hasMany(Order::class);
     }
 
     protected static function newFactory(): TenantFactory
