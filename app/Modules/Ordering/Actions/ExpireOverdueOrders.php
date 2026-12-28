@@ -4,16 +4,19 @@ declare(strict_types=1);
 
 namespace App\Modules\Ordering\Actions;
 
-use App\Modules\Catalog\Models\TicketType;
 use App\Modules\Ordering\Enums\OrderStatus;
 use App\Modules\Ordering\Models\Order;
 use Carbon\CarbonImmutable;
-use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
+use Throwable;
 
-final class ExpireOverdueOrders
+final readonly class ExpireOverdueOrders
 {
+    public function __construct(
+        private ReleaseHeldStock $releaseHeldStock,
+    ) {}
+
     public function handle(?CarbonImmutable $now = null, int $batchSize = 100): int
     {
         $cutoff = ($now ?? CarbonImmutable::now('UTC'))->utc();
@@ -40,8 +43,12 @@ final class ExpireOverdueOrders
             foreach ($orderIds as $orderId) {
                 $lastId = $orderId;
 
-                if ($this->expireSingleOrder($orderId, $cutoff)) {
-                    $expiredCount++;
+                try {
+                    if ($this->expireSingleOrder($orderId, $cutoff)) {
+                        $expiredCount++;
+                    }
+                } catch (Throwable $e) {
+                    report($e);
                 }
             }
         }
@@ -51,7 +58,7 @@ final class ExpireOverdueOrders
 
     private function expireSingleOrder(int $orderId, CarbonImmutable $cutoff): bool
     {
-        return DB::transaction(static function () use ($orderId, $cutoff): bool {
+        return DB::transaction(function () use ($orderId, $cutoff): bool {
             /** @var Order|null $order */
             $order = Order::query()
                 ->whereKey($orderId)
@@ -67,27 +74,7 @@ final class ExpireOverdueOrders
                 return false;
             }
 
-            $items = $order->items()->orderBy('ticket_type_id')->get();
-            $ticketTypeIds = $items->pluck('ticket_type_id')->map(static fn (mixed $id): int => (int) $id)->all();
-
-            if ($ticketTypeIds !== []) {
-                /** @var Collection<int, TicketType> $ticketTypes */
-                $ticketTypes = TicketType::query()
-                    ->where('tenant_id', $order->tenant_id)
-                    ->where('event_id', $order->event_id)
-                    ->whereIn('id', $ticketTypeIds)
-                    ->orderBy('id')
-                    ->lockForUpdate()
-                    ->get()
-                    ->keyBy('id');
-
-                foreach ($items as $item) {
-                    /** @var TicketType $ticketType */
-                    $ticketType = $ticketTypes->get($item->ticket_type_id);
-                    $ticketType->held_quantity -= $item->quantity;
-                    $ticketType->save();
-                }
-            }
+            $this->releaseHeldStock->release($order);
 
             $order->status->assertCanTransitionTo(OrderStatus::Expired);
             $order->status = OrderStatus::Expired;

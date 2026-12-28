@@ -9,6 +9,7 @@ use App\Modules\Ordering\Actions\PlaceOrderHold;
 use App\Modules\Ordering\DTOs\OrderLineInput;
 use App\Modules\Ordering\DTOs\PlaceOrderHoldInput;
 use App\Modules\Ordering\Enums\OrderStatus;
+use App\Modules\Ordering\Exceptions\InsufficientStockException;
 use App\Modules\Ordering\Exceptions\InvalidOrderTransitionException;
 use App\Modules\Ordering\Models\IdempotencyKey;
 use App\Modules\Ordering\Models\Order;
@@ -233,4 +234,52 @@ it('creates one order and returns identical responses for five simultaneous requ
         ->and($ticketType->refresh()->held_quantity)->toBe(3)
         ->and(Order::query()->where('tenant_id', $tenant->id)->count())->toBe(1)
         ->and(IdempotencyKey::query()->where('tenant_id', $tenant->id)->count())->toBe(1);
+});
+
+it('returns InsufficientStockException to all five simultaneous same-key requests when stock is insufficient and leaves no order or key', function (): void {
+    $tenant = Tenant::factory()->create();
+    $this->createdTenantIds[] = $tenant->id;
+
+    $owner = User::factory()->create();
+    $this->createdUserIds[] = $owner->id;
+    $tenant->users()->attach($owner->id, ['role' => TenantRole::Owner->value]);
+
+    $newToken = (new CreatePartnerToken)->handle($owner, $tenant, 'concurrent-partner-fail', ['orders:write', 'orders:read']);
+    $tokenId = (int) $newToken->accessToken->getKey();
+
+    $event = Event::factory()->for($tenant)->published()->create();
+    $ticketType = TicketType::factory()->for($tenant)->for($event)->create([
+        'base_price_minor' => 5000,
+        'capacity' => 1, // only 1 available, requests ask for 2
+        'held_quantity' => 0,
+        'sold_quantity' => 0,
+    ]);
+
+    $payloads = [];
+    for ($i = 1; $i <= 5; $i++) {
+        $payloads[] = [
+            'mode' => 'idempotent_order',
+            'tenant_id' => $tenant->id,
+            'token_id' => $tokenId,
+            'idempotency_key' => 'simultaneous-fail-key-456',
+            'event_id' => $event->id,
+            'customer_email' => 'fail@example.com',
+            'lines' => [
+                ['ticket_type_id' => $ticketType->id, 'quantity' => 2],
+            ],
+        ];
+    }
+
+    $results = runParallelOrderingWorkers($payloads);
+
+    $stockFailures = array_values(array_filter(
+        $results,
+        static fn (array $r): bool => ($r['status'] ?? null) === 'error'
+            && ($r['exception'] ?? null) === InsufficientStockException::class,
+    ));
+
+    expect($stockFailures)->toHaveCount(5)
+        ->and($ticketType->refresh()->held_quantity)->toBe(0)
+        ->and(Order::query()->where('tenant_id', $tenant->id)->count())->toBe(0)
+        ->and(IdempotencyKey::query()->where('tenant_id', $tenant->id)->count())->toBe(0);
 });

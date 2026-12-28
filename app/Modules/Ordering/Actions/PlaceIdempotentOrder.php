@@ -19,9 +19,9 @@ final readonly class PlaceIdempotentOrder
 {
     private const int KEY_TTL_HOURS = 24;
 
-    private const int MAX_CLAIM_ATTEMPTS = 3;
+    private const int MAX_CLAIM_ATTEMPTS = 5;
 
-    private const int OUTER_TX_DEADLOCK_ATTEMPTS = 3;
+    private const int OUTER_TX_DEADLOCK_ATTEMPTS = 5;
 
     public function __construct(
         private PlaceOrderHold $placeOrderHold,
