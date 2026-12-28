@@ -114,6 +114,16 @@ it('enforces named CHECK constraints on ticket_types via direct SQL', function (
         ->where('id', $ticketType->id)
         ->update(['base_price_minor' => -100]), 'ticket_types_base_price_non_negative_chk');
 
+    $ts = now()->utc()->startOfSecond();
+
+    assertCheckViolationNamed(fn (): int => DB::table('ticket_types')
+        ->where('id', $ticketType->id)
+        ->update(['sales_starts_at' => $ts, 'sales_ends_at' => $ts]), 'ticket_types_sales_ends_after_starts_chk');
+
+    assertCheckViolationNamed(fn (): int => DB::table('ticket_types')
+        ->where('id', $ticketType->id)
+        ->update(['sales_starts_at' => $ts, 'sales_ends_at' => $ts->copy()->subMinute()]), 'ticket_types_sales_ends_after_starts_chk');
+
     // boundary: held + sold === capacity must succeed
     $updated = DB::table('ticket_types')
         ->where('id', $ticketType->id)

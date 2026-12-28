@@ -97,3 +97,34 @@ it('enforces maximum price and capacity limits in validation', function (): void
         ->assertHeader('Content-Type', 'application/problem+json')
         ->assertJsonStructure(['errors' => ['base_price_minor', 'capacity']]);
 });
+
+it('validates ticket type sales window against merged old and new values on update', function (): void {
+    $tenant = Tenant::factory()->create();
+    $event = Event::factory()->for($tenant)->create();
+    $ticketType = TicketType::factory()->for($tenant)->for($event)->create([
+        'sales_starts_at' => '2027-06-01T10:00:00Z',
+        'sales_ends_at' => '2027-06-10T10:00:00Z',
+    ]);
+    $admin = User::factory()->create();
+    $tenant->users()->attach($admin->id, ['role' => TenantRole::Admin->value]);
+    $token = (new CreateAdminToken)->handle($admin)->plainTextToken;
+    $headers = ['X-Tenant-Id' => (string) $tenant->id];
+
+    // Setting only sales_ends_at <= existing sales_starts_at -> 422
+    $this->withToken($token)->withHeaders($headers)
+        ->patchJson("/api/v1/admin/events/{$event->id}/ticket-types/{$ticketType->id}", [
+            'sales_ends_at' => '2027-06-01T10:00:00Z',
+        ])
+        ->assertUnprocessable()
+        ->assertHeader('Content-Type', 'application/problem+json')
+        ->assertJsonStructure(['errors' => ['sales_ends_at']]);
+
+    // Setting only sales_starts_at >= existing sales_ends_at -> 422
+    $this->withToken($token)->withHeaders($headers)
+        ->patchJson("/api/v1/admin/events/{$event->id}/ticket-types/{$ticketType->id}", [
+            'sales_starts_at' => '2027-06-11T10:00:00Z',
+        ])
+        ->assertUnprocessable()
+        ->assertHeader('Content-Type', 'application/problem+json')
+        ->assertJsonStructure(['errors' => ['sales_ends_at']]);
+});
