@@ -6,6 +6,7 @@ namespace App\Providers;
 
 use App\Http\Responses\ProblemDetails;
 use App\Models\User;
+use App\Modules\Catalog\Pricing\PricingCalculator;
 use App\Modules\Tenancy\Models\PersonalAccessToken;
 use App\Modules\Tenancy\Models\Tenant;
 use App\Modules\Tenancy\Policies\TenantPolicy;
@@ -23,6 +24,7 @@ final class AppServiceProvider extends ServiceProvider
     public function register(): void
     {
         $this->app->scoped(TenantContext::class);
+        $this->app->singleton(PricingCalculator::class, static fn (): PricingCalculator => PricingCalculator::default());
     }
 
     public function boot(): void
