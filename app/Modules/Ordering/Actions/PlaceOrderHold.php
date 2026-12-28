@@ -42,21 +42,36 @@ final readonly class PlaceOrderHold
         $normalizedPromoCode = $this->normalizePromoCode($input->promoCode);
 
         return DB::transaction(function () use ($input, $now, $normalizedPromoCode): Order {
-            $event = $this->lockPublishedEvent($input->tenantId, $input->eventId);
+            $event = $this->lockPublishedEvent($input->tenantId, $input->eventId, $now);
             $ticketTypes = $this->lockTicketTypes($event, $input->lines);
 
             $this->assertSalesWindowsAndStock($input->lines, $ticketTypes, $now);
 
             $pricedLines = $this->priceLines($event, $input->lines, $ticketTypes, $normalizedPromoCode, $now);
-            $totalMinor = array_sum(array_map(
-                static fn (PricedLine $line): int => $line->lineTotalMinor,
+            $subtotalMinor = array_sum(array_map(
+                static fn (PricedLine $line): int => $line->lineSubtotalMinor,
                 $pricedLines,
             ));
+            $discountMinor = array_sum(array_map(
+                static fn (PricedLine $line): int => $line->lineDiscountMinor,
+                $pricedLines,
+            ));
+            $totalMinor = $subtotalMinor - $discountMinor;
 
             $isZeroTotal = $totalMinor === 0;
             $this->reserveInventory($input->lines, $ticketTypes, $isZeroTotal);
 
-            return $this->persistOrder($event, $input, $ticketTypes, $pricedLines, $normalizedPromoCode, $isZeroTotal, $now);
+            return $this->persistOrder(
+                $event,
+                $input,
+                $ticketTypes,
+                $pricedLines,
+                $normalizedPromoCode,
+                $subtotalMinor,
+                $discountMinor,
+                $totalMinor,
+                $now,
+            );
         });
     }
 
@@ -94,7 +109,7 @@ final readonly class PlaceOrderHold
         return $trimmed !== '' ? $trimmed : null;
     }
 
-    private function lockPublishedEvent(int $tenantId, int $eventId): Event
+    private function lockPublishedEvent(int $tenantId, int $eventId, CarbonImmutable $now): Event
     {
         /** @var Event $event */
         $event = Event::query()
@@ -105,6 +120,10 @@ final readonly class PlaceOrderHold
 
         if ($event->status !== EventStatus::Published) {
             throw EventNotAvailableException::notPublished($event->id);
+        }
+
+        if ($now->gte($event->ends_at->toImmutable()->utc())) {
+            throw EventNotAvailableException::ended($event->id);
         }
 
         return $event;
@@ -248,18 +267,12 @@ final readonly class PlaceOrderHold
         Collection $ticketTypes,
         array $pricedLines,
         ?string $promoCode,
-        bool $isZeroTotal,
+        int $subtotalMinor,
+        int $discountMinor,
+        int $totalMinor,
         CarbonImmutable $now,
     ): Order {
-        $subtotalMinor = array_sum(array_map(
-            static fn (PricedLine $line): int => $line->lineSubtotalMinor,
-            $pricedLines,
-        ));
-        $discountMinor = array_sum(array_map(
-            static fn (PricedLine $line): int => $line->lineDiscountMinor,
-            $pricedLines,
-        ));
-        $totalMinor = $subtotalMinor - $discountMinor;
+        $isZeroTotal = $totalMinor === 0;
 
         /** @var Order $order */
         $order = Order::query()->create([

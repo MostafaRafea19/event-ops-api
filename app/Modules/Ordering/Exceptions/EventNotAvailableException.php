@@ -10,4 +10,9 @@ final class EventNotAvailableException extends OrderingException
     {
         return new self("Event #{$eventId} is not published and cannot accept orders.");
     }
+
+    public static function ended(int $eventId): self
+    {
+        return new self("Event #{$eventId} has already ended and cannot accept orders.");
+    }
 }
