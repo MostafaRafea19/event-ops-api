@@ -22,7 +22,7 @@ final class TicketTypeController
         $eventModel = $context->tenant()->events()->findOrFail($event);
 
         return TicketTypeResource::collection(
-            $eventModel->ticketTypes()->orderBy('id')->get(),
+            $eventModel->ticketTypes()->with('event')->orderBy('id')->get(),
         );
     }
 

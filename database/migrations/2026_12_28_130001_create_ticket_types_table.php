@@ -14,10 +14,9 @@ return new class extends Migration
         Schema::create('ticket_types', function (Blueprint $table): void {
             $table->id();
             $table->foreignId('tenant_id')->constrained('tenants')->cascadeOnDelete();
-            $table->foreignId('event_id')->constrained('events')->cascadeOnDelete();
+            $table->unsignedBigInteger('event_id');
             $table->string('name', 150);
             $table->bigInteger('base_price_minor');
-            $table->char('currency', 3);
             $table->integer('capacity');
             $table->integer('held_quantity')->default(0);
             $table->integer('sold_quantity')->default(0);
@@ -25,7 +24,12 @@ return new class extends Migration
             $table->timestamp('sales_ends_at')->nullable();
             $table->timestamps();
 
+            $table->unique(['id', 'event_id']);
             $table->index(['tenant_id', 'event_id']);
+            $table->foreign(['event_id', 'tenant_id'], 'ticket_types_event_tenant_fk')
+                ->references(['id', 'tenant_id'])
+                ->on('events')
+                ->cascadeOnDelete();
         });
 
         DB::statement('ALTER TABLE ticket_types ADD CONSTRAINT ticket_types_base_price_non_negative_chk CHECK (base_price_minor >= 0)');

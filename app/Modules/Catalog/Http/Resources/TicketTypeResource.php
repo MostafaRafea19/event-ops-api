@@ -23,7 +23,7 @@ final class TicketTypeResource extends JsonResource
             'event_id' => $this->event_id,
             'name' => $this->name,
             'base_price_minor' => $this->base_price_minor,
-            'currency' => $this->currency,
+            'currency' => $this->event->currency,
             'capacity' => $this->capacity,
             'held_quantity' => $this->held_quantity,
             'sold_quantity' => $this->sold_quantity,

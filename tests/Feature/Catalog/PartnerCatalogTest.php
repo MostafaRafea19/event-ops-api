@@ -3,7 +3,6 @@
 declare(strict_types=1);
 
 use App\Models\User;
-use App\Modules\Catalog\Enums\PriceRuleType;
 use App\Modules\Catalog\Models\Event;
 use App\Modules\Catalog\Models\PriceRule;
 use App\Modules\Catalog\Models\TicketType;
@@ -28,10 +27,7 @@ it('lists only published events for the partner tenant and returns live availabi
         'sold_quantity' => 10,
     ]);
 
-    PriceRule::factory()->for($tenantA)->for($publishedA)->create([
-        'ticket_type_id' => $ticketType->id,
-        'type' => PriceRuleType::EarlyBird,
-        'override_price_minor' => 3800,
+    PriceRule::factory()->earlyBird($ticketType, 3800)->create([
         'starts_at' => now()->subHour(),
         'ends_at' => now()->addHour(),
         'is_active' => true,

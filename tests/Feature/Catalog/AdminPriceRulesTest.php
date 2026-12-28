@@ -120,3 +120,72 @@ it('returns 404 when accessing another tenant price rules', function (): void {
         ->deleteJson("/api/v1/admin/events/{$eventB->id}/price-rules/{$ruleB->id}")
         ->assertNotFound();
 });
+
+it('returns 422 for invalid price rule field combinations and equal start/end windows', function (): void {
+    $tenant = Tenant::factory()->create();
+    $event = Event::factory()->for($tenant)->create();
+    $ticketType = TicketType::factory()->for($tenant)->for($event)->create();
+    $owner = User::factory()->create();
+    $tenant->users()->attach($owner->id, ['role' => TenantRole::Owner->value]);
+    $token = (new CreateAdminToken)->handle($owner)->plainTextToken;
+    $headers = ['X-Tenant-Id' => (string) $tenant->id];
+
+    // early_bird without ticket_type_id -> 422
+    $this->withToken($token)->withHeaders($headers)
+        ->postJson("/api/v1/admin/events/{$event->id}/price-rules", [
+            'type' => 'early_bird',
+            'name' => 'Missing Ticket Type',
+            'override_price_minor' => 3000,
+        ])
+        ->assertUnprocessable()
+        ->assertJsonStructure(['errors' => ['ticket_type_id']]);
+
+    // early_bird with code or discount_percent -> 422
+    $this->withToken($token)->withHeaders($headers)
+        ->postJson("/api/v1/admin/events/{$event->id}/price-rules", [
+            'ticket_type_id' => $ticketType->id,
+            'type' => 'early_bird',
+            'name' => 'Early Bird With Promo Fields',
+            'override_price_minor' => 3000,
+            'code' => 'NOPE',
+            'discount_percent' => 10,
+        ])
+        ->assertUnprocessable()
+        ->assertJsonStructure(['errors' => ['code', 'discount_percent']]);
+
+    // percentage_promo with override_price_minor -> 422
+    $this->withToken($token)->withHeaders($headers)
+        ->postJson("/api/v1/admin/events/{$event->id}/price-rules", [
+            'type' => 'percentage_promo',
+            'name' => 'Promo With Override',
+            'code' => 'SAVE10',
+            'discount_percent' => 10,
+            'override_price_minor' => 2500,
+        ])
+        ->assertUnprocessable()
+        ->assertJsonStructure(['errors' => ['override_price_minor']]);
+
+    // ends_at equal to starts_at -> 422
+    $this->withToken($token)->withHeaders($headers)
+        ->postJson("/api/v1/admin/events/{$event->id}/price-rules", [
+            'ticket_type_id' => $ticketType->id,
+            'type' => 'early_bird',
+            'name' => 'Zero Length Window',
+            'override_price_minor' => 3000,
+            'starts_at' => '2027-01-01T00:00:00Z',
+            'ends_at' => '2027-01-01T00:00:00Z',
+        ])
+        ->assertUnprocessable()
+        ->assertJsonStructure(['errors' => ['ends_at']]);
+
+    // override_price_minor exceeding max -> 422
+    $this->withToken($token)->withHeaders($headers)
+        ->postJson("/api/v1/admin/events/{$event->id}/price-rules", [
+            'ticket_type_id' => $ticketType->id,
+            'type' => 'early_bird',
+            'name' => 'Over Max Price',
+            'override_price_minor' => 100_000_001,
+        ])
+        ->assertUnprocessable()
+        ->assertJsonStructure(['errors' => ['override_price_minor']]);
+});

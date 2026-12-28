@@ -20,8 +20,8 @@ final class UpdateTicketTypeRequest extends FormRequest
     {
         return [
             'name' => ['sometimes', 'string', 'max:150'],
-            'base_price_minor' => ['sometimes', 'integer', 'min:0'],
-            'capacity' => ['sometimes', 'integer', 'min:0'],
+            'base_price_minor' => ['sometimes', 'integer', 'min:0', 'max:'.StoreTicketTypeRequest::MAX_PRICE_MINOR],
+            'capacity' => ['sometimes', 'integer', 'min:0', 'max:'.StoreTicketTypeRequest::MAX_CAPACITY],
             'sales_starts_at' => ['nullable', 'date'],
             'sales_ends_at' => ['nullable', 'date'],
         ];

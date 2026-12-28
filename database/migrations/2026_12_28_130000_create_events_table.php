@@ -23,6 +23,7 @@ return new class extends Migration
             $table->timestamp('ends_at');
             $table->timestamps();
 
+            $table->unique(['id', 'tenant_id']);
             $table->unique(['tenant_id', 'slug']);
             $table->index(['tenant_id', 'status', 'starts_at']);
         });

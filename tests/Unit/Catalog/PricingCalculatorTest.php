@@ -29,15 +29,14 @@ it('calculates base price when no rules match', function (): void {
         ->and($result->appliedRules)->toBe([]);
 });
 
-it('applies early-bird pricing on exact start and end boundaries in the event timezone', function (
+it('applies early-bird pricing on half-open [starts_at, ends_at) boundaries in the event timezone', function (
     string $eventLocalTime,
     int $expectedUnitPrice,
 ): void {
     // Event is in Asia/Riyadh (UTC+3).
-    // Early-bird window: 2027-02-01 00:00:00+03:00 to 2027-02-07 23:59:59+03:00
-    // Stored in DB as UTC: 2027-01-31T21:00:00Z to 2027-02-07T20:59:59Z
+    // Half-open early-bird window: [2027-02-01 00:00:00+03:00, 2027-02-08 00:00:00+03:00)
     $startsAtUtc = CarbonImmutable::parse('2027-02-01 00:00:00', 'Asia/Riyadh')->utc();
-    $endsAtUtc = CarbonImmutable::parse('2027-02-07 23:59:59', 'Asia/Riyadh')->utc();
+    $endsAtUtc = CarbonImmutable::parse('2027-02-08 00:00:00', 'Asia/Riyadh')->utc();
 
     $earlyBird = new PricingRuleData(
         id: 1,
@@ -69,9 +68,46 @@ it('applies early-bird pricing on exact start and end boundaries in the event ti
 })->with([
     '1 second before start (event TZ)' => ['2027-01-31 23:59:59', 5000],
     'exact start boundary (event TZ)' => ['2027-02-01 00:00:00', 3500],
-    'mid-window (event TZ)' => ['2027-02-04 12:00:00', 3500],
-    'exact end boundary (event TZ)' => ['2027-02-07 23:59:59', 3500],
-    '1 second after end (event TZ)' => ['2027-02-08 00:00:00', 5000],
+    'last second inside window (event TZ)' => ['2027-02-07 23:59:59', 3500],
+    'exact end boundary is excluded (event TZ)' => ['2027-02-08 00:00:00', 5000],
+]);
+
+it('ignores early-bird rules that do not target a ticket type or are not lower than base price', function (
+    ?int $ticketTypeId,
+    int $overridePriceMinor,
+): void {
+    $now = CarbonImmutable::parse('2027-03-01T12:00:00Z');
+
+    $rule = new PricingRuleData(
+        id: 1,
+        type: PriceRuleType::EarlyBird,
+        name: 'Non-Qualifying Early Bird',
+        ticketTypeId: $ticketTypeId,
+        code: null,
+        overridePriceMinor: $overridePriceMinor,
+        discountPercent: null,
+        startsAt: $now->subDay(),
+        endsAt: $now->addDay(),
+        isActive: true,
+    );
+
+    $result = PricingCalculator::default()->calculate(new PricingContext(
+        ticketTypeId: 10,
+        basePriceMinor: 5000,
+        currency: 'USD',
+        quantity: 1,
+        at: $now,
+        rules: [$rule],
+        promoCode: null,
+    ));
+
+    expect($result->effectiveUnitPriceMinor)->toBe(5000)
+        ->and($result->appliedRules)->toBe([]);
+})->with([
+    'null ticket_type_id' => [null, 3000],
+    'different ticket_type_id' => [99, 3000],
+    'override equal to base price' => [10, 5000],
+    'override higher than base price' => [10, 6500],
 ]);
 
 it('applies early-bird before percentage promo and rounds line discount half-up', function (): void {
@@ -82,7 +118,7 @@ it('applies early-bird before percentage promo and rounds line discount half-up'
             id: 1,
             type: PriceRuleType::EarlyBird,
             name: 'Early Bird',
-            ticketTypeId: null,
+            ticketTypeId: 10,
             code: null,
             overridePriceMinor: 1115, // 3 * 1115 = 3345; 10% = 334.5 -> rounds half-up to 335
             discountPercent: null,
@@ -111,7 +147,7 @@ it('applies early-bird before percentage promo and rounds line discount half-up'
         quantity: 3,
         at: $now,
         rules: $rules,
-        promoCode: ' vip10 ', // case-insensitive + trimmed
+        promoCode: ' vip10 ',
     ));
 
     expect($result->baseUnitPriceMinor)->toBe(2000)
@@ -122,11 +158,11 @@ it('applies early-bird before percentage promo and rounds line discount half-up'
         ->and(array_column($result->appliedRules, 'type'))->toBe(['early_bird', 'percentage_promo']);
 });
 
-it('chooses the lowest override price when multiple early-bird rules match', function (): void {
+it('chooses the lowest qualifying override price when multiple early-bird rules match', function (): void {
     $now = CarbonImmutable::parse('2027-03-01T12:00:00Z');
 
     $rules = [
-        new PricingRuleData(1, PriceRuleType::EarlyBird, 'Event Early Bird', null, null, 4000, null, $now->subDay(), $now->addDay(), true),
+        new PricingRuleData(1, PriceRuleType::EarlyBird, 'Early Bird Tier 2', 10, null, 4000, null, $now->subDay(), $now->addDay(), true),
         new PricingRuleData(2, PriceRuleType::EarlyBird, 'Super Early Bird', 10, null, 3200, null, $now->subDay(), $now->addDay(), true),
         new PricingRuleData(3, PriceRuleType::EarlyBird, 'Other Ticket Early Bird', 99, null, 1000, null, $now->subDay(), $now->addDay(), true),
     ];

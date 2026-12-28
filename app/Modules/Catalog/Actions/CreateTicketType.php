@@ -15,13 +15,10 @@ final class CreateTicketType
      */
     public function handle(Event $event, array $data): TicketType
     {
-        return $event->ticketTypes()->create([
+        $ticketType = $event->ticketTypes()->create([
             'tenant_id' => $event->tenant_id,
             'name' => (string) $data['name'],
             'base_price_minor' => (int) $data['base_price_minor'],
-            'currency' => isset($data['currency']) && is_string($data['currency'])
-                ? strtoupper($data['currency'])
-                : $event->currency,
             'capacity' => (int) $data['capacity'],
             'held_quantity' => 0,
             'sold_quantity' => 0,
@@ -32,5 +29,7 @@ final class CreateTicketType
                 ? CarbonImmutable::parse((string) $data['sales_ends_at'])->utc()
                 : null,
         ]);
+
+        return $ticketType->setRelation('event', $event);
     }
 }

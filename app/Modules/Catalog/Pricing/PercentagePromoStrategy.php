@@ -16,33 +16,25 @@ final readonly class PercentagePromoStrategy implements PricingStrategy
             return $state;
         }
 
-        $matched = null;
         foreach ($context->rules as $rule) {
-            if (! $this->matches($rule, $context)) {
+            if (! $this->matches($rule, $context) || $rule->discountPercent === null) {
                 continue;
             }
 
-            // Prefer ticket-type-specific promo over event-wide promo if both exist.
-            if ($matched === null || ($rule->ticketTypeId !== null && $matched->ticketTypeId === null)) {
-                $matched = $rule;
-            }
+            $discount = $state->lineSubtotal->percentageHalfUp($rule->discountPercent);
+
+            return $state->withDiscount(
+                discount: $discount,
+                appliedRule: [
+                    'rule_id' => $rule->id,
+                    'type' => $rule->type->value,
+                    'name' => $rule->name,
+                    'detail' => "code={$rule->code},discount_percent={$rule->discountPercent}",
+                ],
+            );
         }
 
-        if ($matched === null || $matched->discountPercent === null) {
-            return $state;
-        }
-
-        $discount = $state->lineSubtotal->percentageHalfUp($matched->discountPercent);
-
-        return $state->withDiscount(
-            discount: $discount,
-            appliedRule: [
-                'rule_id' => $matched->id,
-                'type' => $matched->type->value,
-                'name' => $matched->name,
-                'detail' => "code={$matched->code},discount_percent={$matched->discountPercent}",
-            ],
-        );
+        return $state;
     }
 
     private function matches(PricingRuleData $rule, PricingContext $context): bool

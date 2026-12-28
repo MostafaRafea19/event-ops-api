@@ -26,7 +26,6 @@ final class TicketTypeFactory extends Factory
             'event_id' => Event::factory(),
             'name' => 'General Admission',
             'base_price_minor' => 5000,
-            'currency' => 'USD',
             'capacity' => 100,
             'held_quantity' => 0,
             'sold_quantity' => 0,

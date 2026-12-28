@@ -53,7 +53,42 @@ final class UpsertPriceRule
      */
     private function prepareAttributes(Event $event, array $data): array
     {
+        $type = PriceRuleType::from((string) $data['type']);
         $ticketTypeId = isset($data['ticket_type_id']) ? (int) $data['ticket_type_id'] : null;
+        $overridePriceMinor = isset($data['override_price_minor']) ? (int) $data['override_price_minor'] : null;
+        $discountPercent = isset($data['discount_percent']) ? (int) $data['discount_percent'] : null;
+        $code = isset($data['code']) && is_string($data['code']) && trim($data['code']) !== ''
+            ? strtoupper(trim($data['code']))
+            : null;
+
+        $errors = [];
+
+        if ($type === PriceRuleType::EarlyBird) {
+            if ($ticketTypeId === null) {
+                $errors['ticket_type_id'][] = 'Early-bird rules must target a ticket type.';
+            }
+            if ($overridePriceMinor === null) {
+                $errors['override_price_minor'][] = 'Early-bird rules require an override price.';
+            }
+            if ($code !== null) {
+                $errors['code'][] = 'Early-bird rules cannot have a promo code.';
+            }
+            if ($discountPercent !== null) {
+                $errors['discount_percent'][] = 'Early-bird rules cannot have a discount percentage.';
+            }
+        }
+
+        if ($type === PriceRuleType::PercentagePromo) {
+            if ($code === null) {
+                $errors['code'][] = 'Percentage promo rules require a promo code.';
+            }
+            if ($discountPercent === null) {
+                $errors['discount_percent'][] = 'Percentage promo rules require a discount percentage.';
+            }
+            if ($overridePriceMinor !== null) {
+                $errors['override_price_minor'][] = 'Percentage promo rules cannot have an override price.';
+            }
+        }
 
         if ($ticketTypeId !== null) {
             $belongsToEvent = $event->ticketTypes()
@@ -62,13 +97,10 @@ final class UpsertPriceRule
                 ->exists();
 
             if (! $belongsToEvent) {
-                throw ValidationException::withMessages([
-                    'ticket_type_id' => ['The selected ticket type does not belong to this event.'],
-                ]);
+                $errors['ticket_type_id'][] = 'The selected ticket type does not belong to this event.';
             }
         }
 
-        $type = PriceRuleType::from((string) $data['type']);
         $startsAt = isset($data['starts_at'])
             ? CarbonImmutable::parse((string) $data['starts_at'])->utc()
             : null;
@@ -76,23 +108,21 @@ final class UpsertPriceRule
             ? CarbonImmutable::parse((string) $data['ends_at'])->utc()
             : null;
 
-        if ($startsAt !== null && $endsAt !== null && $endsAt->lessThan($startsAt)) {
-            throw ValidationException::withMessages([
-                'ends_at' => ['The end time must be on or after the start time.'],
-            ]);
+        if ($startsAt !== null && $endsAt !== null && $endsAt->lessThanOrEqualTo($startsAt)) {
+            $errors['ends_at'][] = 'The end time must be after the start time.';
         }
 
-        $code = isset($data['code']) && is_string($data['code']) && trim($data['code']) !== ''
-            ? strtoupper(trim($data['code']))
-            : null;
+        if ($errors !== []) {
+            throw ValidationException::withMessages($errors);
+        }
 
         return [
             'ticket_type_id' => $ticketTypeId,
             'type' => $type,
             'name' => (string) $data['name'],
-            'code' => $type === PriceRuleType::PercentagePromo ? $code : null,
-            'override_price_minor' => $type === PriceRuleType::EarlyBird ? (int) $data['override_price_minor'] : null,
-            'discount_percent' => $type === PriceRuleType::PercentagePromo ? (int) $data['discount_percent'] : null,
+            'code' => $code,
+            'override_price_minor' => $overridePriceMinor,
+            'discount_percent' => $discountPercent,
             'starts_at' => $startsAt,
             'ends_at' => $endsAt,
             'is_active' => (bool) ($data['is_active'] ?? true),

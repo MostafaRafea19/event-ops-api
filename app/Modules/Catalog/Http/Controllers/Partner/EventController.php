@@ -56,11 +56,11 @@ final class EventController
             ->all();
 
         $ticketTypes = $eventModel->ticketTypes->map(
-            static function (TicketType $ticketType) use ($calculator, $now, $rules, $promoCode, $request): array {
+            static function (TicketType $ticketType) use ($calculator, $eventModel, $now, $rules, $promoCode, $request): array {
                 $priced = $calculator->calculate(new PricingContext(
                     ticketTypeId: $ticketType->id,
                     basePriceMinor: $ticketType->base_price_minor,
-                    currency: $ticketType->currency,
+                    currency: $eventModel->currency,
                     quantity: 1,
                     at: $now,
                     rules: $rules,

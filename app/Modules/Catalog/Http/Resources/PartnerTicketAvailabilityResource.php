@@ -26,7 +26,7 @@ final class PartnerTicketAvailabilityResource extends JsonResource
         return [
             'id' => $this->ticketType->id,
             'name' => $this->ticketType->name,
-            'currency' => $this->ticketType->currency,
+            'currency' => $this->pricedLine->currency,
             'base_price_minor' => $this->ticketType->base_price_minor,
             'effective_price_minor' => $this->pricedLine->effectiveUnitPriceMinor,
             'capacity' => $this->ticketType->capacity,

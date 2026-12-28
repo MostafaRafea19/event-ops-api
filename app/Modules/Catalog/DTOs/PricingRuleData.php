@@ -44,6 +44,9 @@ final readonly class PricingRuleData
         return $this->ticketTypeId === null || $this->ticketTypeId === $ticketTypeId;
     }
 
+    /**
+     * Half-open window check: starts_at <= at < ends_at.
+     */
     public function isWithinWindow(CarbonImmutable $at): bool
     {
         $utc = $at->utc();
@@ -52,7 +55,7 @@ final readonly class PricingRuleData
             return false;
         }
 
-        if ($this->endsAt !== null && $utc->gt($this->endsAt->utc())) {
+        if ($this->endsAt !== null && $utc->gte($this->endsAt->utc())) {
             return false;
         }
 

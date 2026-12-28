@@ -18,7 +18,6 @@ use Illuminate\Support\Carbon;
  * @property int $event_id
  * @property string $name
  * @property int $base_price_minor
- * @property string $currency
  * @property int $capacity
  * @property int $held_quantity
  * @property int $sold_quantity
@@ -40,7 +39,6 @@ final class TicketType extends Model
         'event_id',
         'name',
         'base_price_minor',
-        'currency',
         'capacity',
         'held_quantity',
         'sold_quantity',

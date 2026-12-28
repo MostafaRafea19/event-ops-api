@@ -7,6 +7,7 @@ namespace App\Modules\Catalog\Models;
 use App\Modules\Catalog\Enums\PriceRuleType;
 use App\Modules\Tenancy\Models\Tenant;
 use Database\Factories\PriceRuleFactory;
+use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -67,6 +68,24 @@ final class PriceRule extends Model
             'ends_at' => 'datetime',
             'is_active' => 'boolean',
         ];
+    }
+
+    /**
+     * @return Attribute<string|null, string|null>
+     */
+    protected function code(): Attribute
+    {
+        return Attribute::make(
+            set: static function (mixed $value): ?string {
+                if (! is_string($value)) {
+                    return null;
+                }
+
+                $trimmed = strtoupper(trim($value));
+
+                return $trimmed !== '' ? $trimmed : null;
+            },
+        );
     }
 
     /**

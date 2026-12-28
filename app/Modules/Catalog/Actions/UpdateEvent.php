@@ -52,7 +52,14 @@ final class UpdateEvent
         }
 
         if (array_key_exists('currency', $data)) {
-            $attributes['currency'] = strtoupper((string) $data['currency']);
+            $newCurrency = strtoupper((string) $data['currency']);
+            if ($newCurrency !== $event->currency && $event->ticketTypes()->exists()) {
+                throw ValidationException::withMessages([
+                    'currency' => ['Event currency cannot be changed after ticket types have been created.'],
+                ]);
+            }
+
+            $attributes['currency'] = $newCurrency;
         }
 
         $event->fill($attributes)->save();

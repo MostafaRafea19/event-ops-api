@@ -59,7 +59,7 @@ final class UpdateTicketType
 
             $locked->save();
 
-            return $locked->refresh();
+            return $locked->refresh()->load('event');
         });
     }
 }

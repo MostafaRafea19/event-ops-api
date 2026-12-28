@@ -45,8 +45,9 @@ final readonly class EarlyBirdStrategy implements PricingStrategy
     {
         return $rule->isActive
             && $rule->type === PriceRuleType::EarlyBird
+            && $rule->ticketTypeId === $context->ticketTypeId
             && $rule->overridePriceMinor !== null
-            && $rule->appliesToTicketType($context->ticketTypeId)
+            && $rule->overridePriceMinor < $context->basePriceMinor
             && $rule->isWithinWindow($context->at);
     }
 }

@@ -92,12 +92,12 @@ final class DatabaseSeeder extends Seeder
 
         $ga = TicketType::query()->firstOrCreate(
             ['tenant_id' => $acme->id, 'event_id' => $acmeEvent->id, 'name' => 'General Admission'],
-            ['base_price_minor' => 5000, 'currency' => 'USD', 'capacity' => 200],
+            ['base_price_minor' => 5000, 'capacity' => 200],
         );
 
         TicketType::query()->firstOrCreate(
             ['tenant_id' => $acme->id, 'event_id' => $acmeEvent->id, 'name' => 'VIP Pass'],
-            ['base_price_minor' => 15000, 'currency' => 'USD', 'capacity' => 40],
+            ['base_price_minor' => 15000, 'capacity' => 40],
         );
 
         PriceRule::query()->firstOrCreate(
@@ -136,7 +136,7 @@ final class DatabaseSeeder extends Seeder
 
         TicketType::query()->firstOrCreate(
             ['tenant_id' => $horizon->id, 'event_id' => $horizonEvent->id, 'name' => 'Standard Entry'],
-            ['base_price_minor' => 4500, 'currency' => 'EUR', 'capacity' => 150],
+            ['base_price_minor' => 4500, 'capacity' => 150],
         );
     }
 }

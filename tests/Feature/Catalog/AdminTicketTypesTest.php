@@ -78,3 +78,22 @@ it('returns 404 when accessing another tenant ticket types', function (): void {
         ->deleteJson("/api/v1/admin/events/{$eventB->id}/ticket-types/{$ticketTypeB->id}")
         ->assertNotFound();
 });
+
+it('enforces maximum price and capacity limits in validation', function (): void {
+    $tenant = Tenant::factory()->create();
+    $event = Event::factory()->for($tenant)->create();
+    $admin = User::factory()->create();
+    $tenant->users()->attach($admin->id, ['role' => TenantRole::Admin->value]);
+    $token = (new CreateAdminToken)->handle($admin)->plainTextToken;
+    $headers = ['X-Tenant-Id' => (string) $tenant->id];
+
+    $this->withToken($token)->withHeaders($headers)
+        ->postJson("/api/v1/admin/events/{$event->id}/ticket-types", [
+            'name' => 'Way Too Expensive',
+            'base_price_minor' => 100_000_001,
+            'capacity' => 1_000_001,
+        ])
+        ->assertUnprocessable()
+        ->assertHeader('Content-Type', 'application/problem+json')
+        ->assertJsonStructure(['errors' => ['base_price_minor', 'capacity']]);
+});

@@ -49,7 +49,7 @@ final class UpdatePriceRuleRequest extends FormRequest
                     ->where('event_id', $eventId)
                     ->ignore($priceRuleId),
             ],
-            'override_price_minor' => ['nullable', 'integer', 'min:0'],
+            'override_price_minor' => ['nullable', 'integer', 'min:0', 'max:'.StoreTicketTypeRequest::MAX_PRICE_MINOR],
             'discount_percent' => ['nullable', 'integer', 'min:1', 'max:100'],
             'starts_at' => ['nullable', 'date'],
             'ends_at' => ['nullable', 'date'],
