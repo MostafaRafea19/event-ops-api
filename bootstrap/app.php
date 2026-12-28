@@ -5,6 +5,13 @@ declare(strict_types=1);
 use App\Http\Middleware\ResolveAdminTenant;
 use App\Http\Middleware\ResolvePartnerTenant;
 use App\Http\Responses\ProblemDetails;
+use App\Modules\Ordering\Exceptions\EventNotAvailableException;
+use App\Modules\Ordering\Exceptions\IdempotencyConflictException;
+use App\Modules\Ordering\Exceptions\InsufficientStockException;
+use App\Modules\Ordering\Exceptions\InvalidOrderLineException;
+use App\Modules\Ordering\Exceptions\InvalidOrderTransitionException;
+use App\Modules\Ordering\Exceptions\InvalidPromoCodeException;
+use App\Modules\Ordering\Exceptions\TicketSalesClosedException;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Auth\AuthenticationException;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
@@ -29,6 +36,9 @@ return Application::configure(basePath: dirname(__DIR__))
         commands: __DIR__.'/../routes/console.php',
         health: '/up',
     )
+    ->withCommands([
+        __DIR__.'/../app/Modules/Ordering/Console',
+    ])
     ->withMiddleware(function (Middleware $middleware): void {
         $middleware->alias([
             'tenant.admin' => ResolveAdminTenant::class,
@@ -96,6 +106,22 @@ return Application::configure(basePath: dirname(__DIR__))
             }
 
             return ProblemDetails::tooManyRequests($e->getMessage() ?: 'Too many requests.', $headers);
+        });
+
+        $exceptions->render(static function (InsufficientStockException|IdempotencyConflictException|InvalidOrderTransitionException $e, Request $request) {
+            if (! $request->is('api/*')) {
+                return null;
+            }
+
+            return ProblemDetails::conflict($e->getMessage());
+        });
+
+        $exceptions->render(static function (EventNotAvailableException|TicketSalesClosedException|InvalidOrderLineException|InvalidPromoCodeException $e, Request $request) {
+            if (! $request->is('api/*')) {
+                return null;
+            }
+
+            return ProblemDetails::make(422, 'Unprocessable Content', $e->getMessage());
         });
 
         $exceptions->render(static function (HttpExceptionInterface $e, Request $request) {
