@@ -4,9 +4,12 @@ declare(strict_types=1);
 
 use Illuminate\Support\Facades\DB;
 
-it('runs tests against the configured database driver without phpunit.xml overriding it', function (): void {
-    $expectedDriver = getenv('DB_CONNECTION') ?: config('database.default');
+it('matches the live database connection driver to EXPECTED_DB_DRIVER', function (): void {
+    $expectedDriver = getenv('EXPECTED_DB_DRIVER');
 
-    expect(DB::getDriverName())->toBe($expectedDriver)
-        ->and(in_array(DB::getDriverName(), ['mysql', 'pgsql'], true))->toBeTrue();
+    expect($expectedDriver)
+        ->toBeString('EXPECTED_DB_DRIVER must be set explicitly for test runs.')
+        ->not->toBeEmpty('EXPECTED_DB_DRIVER must not be empty.');
+
+    expect(DB::connection()->getDriverName())->toBe($expectedDriver);
 });

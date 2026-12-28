@@ -82,6 +82,18 @@ jobs:
           key: composer-${{ hashFiles('composer.lock') }}
       - run: composer install --no-interaction --prefer-dist
       - run: cp .env.example .env && php artisan key:generate
+      - name: Print active database driver (${{ matrix.db }})
+        env:
+          DB_CONNECTION: ${{ matrix.db }}
+          DB_HOST: 127.0.0.1
+          DB_PORT: ${{ matrix.db == 'mysql' && '3306' || '5432' }}
+          DB_DATABASE: event_ops_test
+          DB_USERNAME: event_ops
+          DB_PASSWORD: secret
+          REDIS_HOST: 127.0.0.1
+          EXPECTED_DB_DRIVER: ${{ matrix.db }}
+        run: >-
+          php artisan tinker --execute='echo "Active DB driver: " . DB::getDriverName() . " (" . DB::selectOne("SELECT version() AS v")->v . ")\n";'
       - name: Run Pest (${{ matrix.db }})
         env:
           DB_CONNECTION: ${{ matrix.db }}
@@ -91,6 +103,7 @@ jobs:
           DB_USERNAME: event_ops
           DB_PASSWORD: secret
           REDIS_HOST: 127.0.0.1
+          EXPECTED_DB_DRIVER: ${{ matrix.db }}
         run: vendor/bin/pest
 
   docker-build:
