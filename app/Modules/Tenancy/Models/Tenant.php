@@ -5,10 +5,14 @@ declare(strict_types=1);
 namespace App\Modules\Tenancy\Models;
 
 use App\Models\User;
+use App\Modules\Catalog\Models\Event;
+use App\Modules\Catalog\Models\PriceRule;
+use App\Modules\Catalog\Models\TicketType;
 use Database\Factories\TenantFactory;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\Pivot;
 use Illuminate\Support\Carbon;
 
@@ -41,6 +45,30 @@ final class Tenant extends Model
         return $this->belongsToMany(User::class, 'tenant_user')
             ->withPivot('role')
             ->withTimestamps();
+    }
+
+    /**
+     * @return HasMany<Event, $this>
+     */
+    public function events(): HasMany
+    {
+        return $this->hasMany(Event::class);
+    }
+
+    /**
+     * @return HasMany<TicketType, $this>
+     */
+    public function ticketTypes(): HasMany
+    {
+        return $this->hasMany(TicketType::class);
+    }
+
+    /**
+     * @return HasMany<PriceRule, $this>
+     */
+    public function priceRules(): HasMany
+    {
+        return $this->hasMany(PriceRule::class);
     }
 
     protected static function newFactory(): TenantFactory
