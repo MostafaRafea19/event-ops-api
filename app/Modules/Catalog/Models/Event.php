@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Catalog\Models;
 
 use App\Modules\Catalog\Enums\EventStatus;
+use App\Modules\Ordering\Models\Order;
 use App\Modules\Tenancy\Models\Tenant;
 use Database\Factories\EventFactory;
 use Illuminate\Database\Eloquent\Collection;
@@ -82,6 +83,14 @@ final class Event extends Model
     public function priceRules(): HasMany
     {
         return $this->hasMany(PriceRule::class);
+    }
+
+    /**
+     * @return HasMany<Order, $this>
+     */
+    public function orders(): HasMany
+    {
+        return $this->hasMany(Order::class);
     }
 
     protected static function newFactory(): EventFactory
