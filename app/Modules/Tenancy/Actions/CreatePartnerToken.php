@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Tenancy\Actions;
 
 use App\Models\User;
+use App\Modules\Tenancy\Enums\TokenType;
 use App\Modules\Tenancy\Models\PersonalAccessToken;
 use App\Modules\Tenancy\Models\Tenant;
 use Laravel\Sanctum\NewAccessToken;
@@ -26,6 +27,7 @@ final class CreatePartnerToken
         /** @var PersonalAccessToken $accessToken */
         $accessToken = $newToken->accessToken;
         $accessToken->forceFill([
+            'token_type' => TokenType::Partner,
             'tenant_id' => $tenant->id,
             'rate_limit_per_minute' => $rateLimitPerMinute,
         ])->save();

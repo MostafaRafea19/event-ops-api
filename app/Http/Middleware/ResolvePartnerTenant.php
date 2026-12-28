@@ -6,6 +6,7 @@ namespace App\Http\Middleware;
 
 use App\Http\Responses\ProblemDetails;
 use App\Models\User;
+use App\Modules\Tenancy\Enums\TokenType;
 use App\Modules\Tenancy\Models\PersonalAccessToken;
 use App\Modules\Tenancy\Support\TenantContext;
 use Closure;
@@ -29,7 +30,11 @@ final readonly class ResolvePartnerTenant
         }
 
         $token = $user->currentAccessToken();
-        if (! $token instanceof PersonalAccessToken || $token->tenant_id === null) {
+        if (
+            ! $token instanceof PersonalAccessToken
+            || $token->token_type !== TokenType::Partner
+            || $token->tenant_id === null
+        ) {
             return ProblemDetails::forbidden('A tenant-scoped partner token is required.');
         }
 

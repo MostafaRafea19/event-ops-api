@@ -6,6 +6,7 @@ namespace App\Modules\Tenancy\Http\Controllers;
 
 use App\Http\Responses\ProblemDetails;
 use App\Models\User;
+use App\Modules\Tenancy\Actions\CreateAdminToken;
 use App\Modules\Tenancy\Http\Requests\LoginRequest;
 use App\Modules\Tenancy\Models\PersonalAccessToken;
 use App\Modules\Tenancy\Models\Tenant;
@@ -16,7 +17,7 @@ use Illuminate\Support\Facades\Hash;
 
 final class AuthController
 {
-    public function login(LoginRequest $request): JsonResponse
+    public function login(LoginRequest $request, CreateAdminToken $createAdminToken): JsonResponse
     {
         /** @var string $email */
         $email = $request->validated('email');
@@ -34,7 +35,7 @@ final class AuthController
             return ProblemDetails::unauthorized('Invalid credentials.');
         }
 
-        $token = $user->createToken($deviceName, ['*']);
+        $token = $createAdminToken->handle($user, $deviceName);
 
         return new JsonResponse([
             'token' => $token->plainTextToken,

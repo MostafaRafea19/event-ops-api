@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use App\Models\User;
+use App\Modules\Tenancy\Actions\CreateAdminToken;
 use App\Modules\Tenancy\Enums\TenantRole;
 use App\Modules\Tenancy\Models\Tenant;
 
@@ -10,7 +11,7 @@ it('resolves tenant context and returns current membership on /admin/me', functi
     $tenant = Tenant::factory()->create();
     $user = User::factory()->create();
     $tenant->users()->attach($user->id, ['role' => TenantRole::Admin->value]);
-    $token = $user->createToken('admin')->plainTextToken;
+    $token = (new CreateAdminToken)->handle($user, 'admin')->plainTextToken;
 
     $this->withToken($token)
         ->withHeader('X-Tenant-Id', (string) $tenant->id)
@@ -22,7 +23,7 @@ it('resolves tenant context and returns current membership on /admin/me', functi
 
 it('returns 400 problem+json when X-Tenant-Id header is missing', function (): void {
     $user = User::factory()->create();
-    $token = $user->createToken('admin')->plainTextToken;
+    $token = (new CreateAdminToken)->handle($user, 'admin')->plainTextToken;
 
     $this->withToken($token)
         ->getJson('/api/v1/admin/me')
@@ -36,7 +37,7 @@ it('returns 404 problem+json when accessing another tenant via header or path', 
     $tenantB = Tenant::factory()->create();
     $user = User::factory()->create();
     $tenantA->users()->attach($user->id, ['role' => TenantRole::Owner->value]);
-    $token = $user->createToken('admin')->plainTextToken;
+    $token = (new CreateAdminToken)->handle($user, 'admin')->plainTextToken;
 
     // Cross-tenant via X-Tenant-Id header -> 404
     $this->withToken($token)
@@ -68,8 +69,8 @@ it('enforces role policies when issuing partner tokens', function (): void {
     $tenant->users()->attach($owner->id, ['role' => TenantRole::Owner->value]);
     $tenant->users()->attach($viewer->id, ['role' => TenantRole::Viewer->value]);
 
-    $ownerToken = $owner->createToken('owner')->plainTextToken;
-    $viewerToken = $viewer->createToken('viewer')->plainTextToken;
+    $ownerToken = (new CreateAdminToken)->handle($owner, 'owner')->plainTextToken;
+    $viewerToken = (new CreateAdminToken)->handle($viewer, 'viewer')->plainTextToken;
 
     $payload = [
         'name' => 'checkout-partner',

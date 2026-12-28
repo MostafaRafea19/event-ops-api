@@ -3,8 +3,10 @@
 declare(strict_types=1);
 
 use App\Models\User;
+use App\Modules\Tenancy\Actions\CreateAdminToken;
 use App\Modules\Tenancy\Actions\CreatePartnerToken;
 use App\Modules\Tenancy\Enums\TenantRole;
+use App\Modules\Tenancy\Models\PersonalAccessToken;
 use App\Modules\Tenancy\Models\Tenant;
 
 it('allows a partner token with the required ability to access partner routes', function (): void {
@@ -51,7 +53,7 @@ it('prevents cross-use between admin tokens and partner tokens', function (): vo
     $owner = User::factory()->create();
     $tenant->users()->attach($owner->id, ['role' => TenantRole::Owner->value]);
 
-    $adminToken = $owner->createToken('admin')->plainTextToken;
+    $adminToken = (new CreateAdminToken)->handle($owner, 'admin')->plainTextToken;
     $partnerToken = (new CreatePartnerToken)->handle(
         issuer: $owner,
         tenant: $tenant,
@@ -110,4 +112,46 @@ it('enforces independent per-client rate limits on partner tokens', function ():
 
     // Client B has its own bucket and still succeeds
     $this->withToken($clientBToken)->getJson('/api/v1/partner/ping')->assertOk();
+});
+
+it('fails closed when a token has no explicit token_type', function (): void {
+    $tenant = Tenant::factory()->create();
+    $owner = User::factory()->create();
+    $tenant->users()->attach($owner->id, ['role' => TenantRole::Owner->value]);
+
+    // Raw Sanctum token without explicit token_type
+    $untypedToken = $owner->createToken('untyped', ['*'])->plainTextToken;
+
+    $this->withToken($untypedToken)
+        ->withHeader('X-Tenant-Id', (string) $tenant->id)
+        ->getJson('/api/v1/admin/me')
+        ->assertForbidden()
+        ->assertHeader('Content-Type', 'application/problem+json');
+
+    auth()->forgetGuards();
+
+    $this->withToken($untypedToken)
+        ->getJson('/api/v1/partner/ping')
+        ->assertForbidden()
+        ->assertHeader('Content-Type', 'application/problem+json');
+});
+
+it('cascades deletion of partner tokens when their tenant is deleted', function (): void {
+    $tenant = Tenant::factory()->create();
+    $owner = User::factory()->create();
+    $tenant->users()->attach($owner->id, ['role' => TenantRole::Owner->value]);
+
+    $newToken = (new CreatePartnerToken)->handle(
+        issuer: $owner,
+        tenant: $tenant,
+        name: 'ephemeral-partner',
+        abilities: ['events:read'],
+    );
+
+    $tokenId = $newToken->accessToken->getKey();
+    expect(PersonalAccessToken::query()->whereKey($tokenId)->exists())->toBeTrue();
+
+    $tenant->delete();
+
+    expect(PersonalAccessToken::query()->whereKey($tokenId)->exists())->toBeFalse();
 });

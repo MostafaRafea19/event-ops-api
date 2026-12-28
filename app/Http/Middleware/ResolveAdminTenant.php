@@ -7,6 +7,7 @@ namespace App\Http\Middleware;
 use App\Http\Responses\ProblemDetails;
 use App\Models\User;
 use App\Modules\Tenancy\Enums\TenantRole;
+use App\Modules\Tenancy\Enums\TokenType;
 use App\Modules\Tenancy\Models\PersonalAccessToken;
 use App\Modules\Tenancy\Models\Tenant;
 use App\Modules\Tenancy\Support\TenantContext;
@@ -31,8 +32,12 @@ final readonly class ResolveAdminTenant
         }
 
         $token = $user->currentAccessToken();
-        if ($token instanceof PersonalAccessToken && $token->tenant_id !== null) {
-            return ProblemDetails::forbidden('Partner tokens cannot access admin endpoints.');
+        if (
+            ! $token instanceof PersonalAccessToken
+            || $token->token_type !== TokenType::Admin
+            || $token->tenant_id !== null
+        ) {
+            return ProblemDetails::forbidden('An admin token is required to access admin endpoints.');
         }
 
         $rawTenantId = $request->header('X-Tenant-Id');
