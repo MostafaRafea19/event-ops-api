@@ -6,11 +6,16 @@ use App\Modules\Ordering\Actions\PlaceOrderHold;
 use App\Modules\Ordering\DTOs\OrderLineInput;
 use App\Modules\Ordering\DTOs\PlaceOrderHoldInput;
 use Illuminate\Contracts\Console\Kernel;
+use Illuminate\Support\Facades\DB;
 
 require __DIR__.'/../../vendor/autoload.php';
 
 $app = require __DIR__.'/../../bootstrap/app.php';
 $app->make(Kernel::class)->bootstrap();
+
+// Open the DB connection before waiting on the barrier so workers race on the lock, not connection setup.
+DB::selectOne('SELECT 1');
+$driver = DB::connection()->getDriverName();
 
 /** @var array{
  *     tenant_id: int,
@@ -22,7 +27,10 @@ $app->make(Kernel::class)->bootstrap();
  */
 $payload = json_decode((string) ($argv[1] ?? '{}'), true, 512, JSON_THROW_ON_ERROR);
 
-$sleepMicros = (int) (($payload['start_at'] - microtime(true)) * 1_000_000);
+$readyAt = microtime(true);
+$late = $readyAt > $payload['start_at'];
+
+$sleepMicros = (int) (($payload['start_at'] - $readyAt) * 1_000_000);
 if ($sleepMicros > 0) {
     usleep($sleepMicros);
 }
@@ -45,11 +53,15 @@ try {
 
     echo json_encode([
         'status' => 'ok',
+        'driver' => $driver,
+        'late' => $late,
         'order_id' => $order->id,
     ], JSON_THROW_ON_ERROR);
 } catch (Throwable $e) {
     echo json_encode([
         'status' => 'error',
+        'driver' => $driver,
+        'late' => $late,
         'exception' => $e::class,
         'message' => $e->getMessage(),
     ], JSON_THROW_ON_ERROR);

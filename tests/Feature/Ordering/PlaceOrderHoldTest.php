@@ -13,10 +13,12 @@ use App\Modules\Ordering\Enums\OrderStatus;
 use App\Modules\Ordering\Exceptions\EventNotAvailableException;
 use App\Modules\Ordering\Exceptions\InsufficientStockException;
 use App\Modules\Ordering\Exceptions\InvalidOrderLineException;
+use App\Modules\Ordering\Exceptions\InvalidPromoCodeException;
 use App\Modules\Ordering\Exceptions\TicketSalesClosedException;
 use App\Modules\Ordering\Models\Order;
 use App\Modules\Tenancy\Models\Tenant;
 use Carbon\CarbonImmutable;
+use Illuminate\Database\Eloquent\ModelNotFoundException;
 
 it('creates a pending order expiring in 10 minutes, raises held_quantity, and snapshots prices', function (): void {
     $now = CarbonImmutable::parse('2027-04-01T12:00:00Z');
@@ -192,12 +194,26 @@ it('rejects ticket types from another event or another tenant', function (): voi
         customerEmail: 'buyer@example.com',
         lines: [new OrderLineInput($ticketTypeB->id, 1)],
     )))->toThrow(InvalidOrderLineException::class);
+
+    expect($ticketTypeA2->refresh()->held_quantity)->toBe(0)
+        ->and($ticketTypeA2->sold_quantity)->toBe(0)
+        ->and($ticketTypeB->refresh()->held_quantity)->toBe(0)
+        ->and($ticketTypeB->sold_quantity)->toBe(0)
+        ->and(Order::query()->count())->toBe(0);
 });
 
-it('rejects duplicate ticket type lines and zero or negative quantities', function (): void {
+it('rejects empty lines, duplicate ticket type lines, and zero or negative quantities without modifying stock or orders', function (): void {
     $tenant = Tenant::factory()->create();
     $event = Event::factory()->for($tenant)->published()->create();
     $ticketType = TicketType::factory()->for($tenant)->for($event)->create(['capacity' => 10]);
+
+    // Empty lines
+    expect(fn (): Order => app(PlaceOrderHold::class)->handle(new PlaceOrderHoldInput(
+        tenantId: $tenant->id,
+        eventId: $event->id,
+        customerEmail: 'buyer@example.com',
+        lines: [],
+    )))->toThrow(InvalidOrderLineException::class);
 
     // Duplicate ticket type
     expect(fn (): Order => app(PlaceOrderHold::class)->handle(new PlaceOrderHoldInput(
@@ -225,7 +241,70 @@ it('rejects duplicate ticket type lines and zero or negative quantities', functi
         customerEmail: 'buyer@example.com',
         lines: [new OrderLineInput($ticketType->id, -2)],
     )))->toThrow(InvalidOrderLineException::class);
+
+    expect($ticketType->refresh()->held_quantity)->toBe(0)
+        ->and($ticketType->sold_quantity)->toBe(0)
+        ->and(Order::query()->count())->toBe(0);
 });
+
+it('throws ModelNotFoundException when the event belongs to another tenant', function (): void {
+    $tenantA = Tenant::factory()->create();
+    $tenantB = Tenant::factory()->create();
+
+    $eventB = Event::factory()->for($tenantB)->published()->create();
+    $ticketTypeB = TicketType::factory()->for($tenantB)->for($eventB)->create(['capacity' => 10]);
+
+    expect(fn (): Order => app(PlaceOrderHold::class)->handle(new PlaceOrderHoldInput(
+        tenantId: $tenantA->id,
+        eventId: $eventB->id,
+        customerEmail: 'buyer@example.com',
+        lines: [new OrderLineInput($ticketTypeB->id, 1)],
+    )))->toThrow(ModelNotFoundException::class);
+
+    expect($ticketTypeB->refresh()->held_quantity)->toBe(0)
+        ->and($ticketTypeB->sold_quantity)->toBe(0)
+        ->and(Order::query()->count())->toBe(0);
+});
+
+it('rejects unknown, inactive, or expired promo codes without modifying stock or orders', function (
+    string $promoCode,
+): void {
+    $now = CarbonImmutable::parse('2027-04-01T12:00:00Z');
+    $tenant = Tenant::factory()->create();
+    $event = Event::factory()->for($tenant)->published()->create();
+    $ticketType = TicketType::factory()->for($tenant)->for($event)->create(['capacity' => 10]);
+
+    PriceRule::factory()->for($tenant)->for($event)->create([
+        'code' => 'INACTIVE10',
+        'discount_percent' => 10,
+        'is_active' => false,
+    ]);
+
+    PriceRule::factory()->for($tenant)->for($event)->create([
+        'code' => 'EXPIRED10',
+        'discount_percent' => 10,
+        'starts_at' => $now->subDays(2),
+        'ends_at' => $now, // half-open: expired at exact ends_at
+        'is_active' => true,
+    ]);
+
+    expect(fn (): Order => app(PlaceOrderHold::class)->handle(new PlaceOrderHoldInput(
+        tenantId: $tenant->id,
+        eventId: $event->id,
+        customerEmail: 'buyer@example.com',
+        lines: [new OrderLineInput($ticketType->id, 1)],
+        promoCode: $promoCode,
+        now: $now,
+    )))->toThrow(InvalidPromoCodeException::class);
+
+    expect($ticketType->refresh()->held_quantity)->toBe(0)
+        ->and($ticketType->sold_quantity)->toBe(0)
+        ->and(Order::query()->count())->toBe(0);
+})->with([
+    'unknown promo code' => ['DOESNOTEXIST'],
+    'inactive promo code' => ['INACTIVE10'],
+    'expired promo code' => ['EXPIRED10'],
+]);
 
 it('succeeds when holding exactly the remaining stock', function (): void {
     $tenant = Tenant::factory()->create();

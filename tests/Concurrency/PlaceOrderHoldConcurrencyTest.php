@@ -9,6 +9,7 @@ use App\Modules\Ordering\Models\Order;
 use App\Modules\Ordering\Models\OrderItem;
 use App\Modules\Tenancy\Models\Tenant;
 use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\DB;
 use Symfony\Component\Process\Process;
 
 beforeEach(function (): void {
@@ -26,12 +27,13 @@ afterEach(function (): void {
 
 /**
  * @param  list<array<string, mixed>>  $payloads
- * @return list<array{status: string, order_id?: int, exception?: string, message?: string}>
+ * @return list<array{status: string, driver: string, late: bool, order_id?: int, exception?: string, message?: string}>
  */
 function runParallelHoldWorkers(array $payloads): array
 {
     $workerScript = base_path('tests/Concurrency/run_hold_worker.php');
-    $startAt = microtime(true) + 0.35;
+    $expectedDriver = DB::connection()->getDriverName();
+    $startAt = microtime(true) + 1.5;
 
     /** @var list<Process> $processes */
     $processes = [];
@@ -49,17 +51,23 @@ function runParallelHoldWorkers(array $payloads): array
     }
 
     $results = [];
-    foreach ($processes as $process) {
+    foreach ($processes as $index => $process) {
         $process->wait();
         $stdout = trim($process->getOutput());
         $stderr = trim($process->getErrorOutput());
 
         if ($stdout === '') {
-            test()->fail("Concurrency worker produced empty stdout. Exit={$process->getExitCode()}, stderr={$stderr}");
+            test()->fail("Concurrency worker #{$index} produced empty stdout. Exit={$process->getExitCode()}, stderr={$stderr}");
         }
 
-        /** @var array{status: string, order_id?: int, exception?: string, message?: string} $decoded */
+        /** @var array{status: string, driver: string, late: bool, order_id?: int, exception?: string, message?: string} $decoded */
         $decoded = json_decode($stdout, true, 512, JSON_THROW_ON_ERROR);
+
+        if ($decoded['late'] === true) {
+            test()->fail("Concurrency worker #{$index} was ready after the start_at barrier; increase barrier lead time.");
+        }
+
+        expect($decoded['driver'])->toBe($expectedDriver);
         $results[] = $decoded;
     }
 
@@ -104,49 +112,53 @@ it('allows exactly one winner when parallel processes compete for the last ticke
         ->and(Order::query()->where('tenant_id', $tenant->id)->count())->toBe(1);
 });
 
-it('completes two parallel orders for the same two ticket types in opposite order without deadlocking', function (): void {
+it('completes two parallel orders for the same two ticket types in opposite order across 15 rounds without deadlocking', function (): void {
+    $rounds = 15;
+
     $tenant = Tenant::factory()->create();
     $this->createdTenantIds[] = $tenant->id;
 
     $event = Event::factory()->for($tenant)->published()->create();
     $ticketA = TicketType::factory()->for($tenant)->for($event)->create([
         'name' => 'Ticket A',
-        'capacity' => 10,
+        'capacity' => 100,
         'held_quantity' => 0,
         'sold_quantity' => 0,
     ]);
     $ticketB = TicketType::factory()->for($tenant)->for($event)->create([
         'name' => 'Ticket B',
-        'capacity' => 10,
+        'capacity' => 100,
         'held_quantity' => 0,
         'sold_quantity' => 0,
     ]);
 
-    $results = runParallelHoldWorkers([
-        [
-            'tenant_id' => $tenant->id,
-            'event_id' => $event->id,
-            'customer_email' => 'order-ab@example.com',
-            'lines' => [
-                ['ticket_type_id' => $ticketA->id, 'quantity' => 2],
-                ['ticket_type_id' => $ticketB->id, 'quantity' => 3],
+    for ($round = 1; $round <= $rounds; $round++) {
+        $results = runParallelHoldWorkers([
+            [
+                'tenant_id' => $tenant->id,
+                'event_id' => $event->id,
+                'customer_email' => "order-ab-{$round}@example.com",
+                'lines' => [
+                    ['ticket_type_id' => $ticketA->id, 'quantity' => 2],
+                    ['ticket_type_id' => $ticketB->id, 'quantity' => 3],
+                ],
             ],
-        ],
-        [
-            'tenant_id' => $tenant->id,
-            'event_id' => $event->id,
-            'customer_email' => 'order-ba@example.com',
-            'lines' => [
-                ['ticket_type_id' => $ticketB->id, 'quantity' => 1],
-                ['ticket_type_id' => $ticketA->id, 'quantity' => 4],
+            [
+                'tenant_id' => $tenant->id,
+                'event_id' => $event->id,
+                'customer_email' => "order-ba-{$round}@example.com",
+                'lines' => [
+                    ['ticket_type_id' => $ticketB->id, 'quantity' => 1],
+                    ['ticket_type_id' => $ticketA->id, 'quantity' => 4],
+                ],
             ],
-        ],
-    ]);
+        ]);
 
-    $winners = array_values(array_filter($results, static fn (array $r): bool => $r['status'] === 'ok'));
+        $winners = array_values(array_filter($results, static fn (array $r): bool => $r['status'] === 'ok'));
+        expect($winners)->toHaveCount(2);
+    }
 
-    expect($winners)->toHaveCount(2)
-        ->and($ticketA->refresh()->held_quantity)->toBe(6)
-        ->and($ticketB->refresh()->held_quantity)->toBe(4)
-        ->and(Order::query()->where('tenant_id', $tenant->id)->count())->toBe(2);
+    expect($ticketA->refresh()->held_quantity)->toBe(6 * $rounds)
+        ->and($ticketB->refresh()->held_quantity)->toBe(4 * $rounds)
+        ->and(Order::query()->where('tenant_id', $tenant->id)->count())->toBe(2 * $rounds);
 });
