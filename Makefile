@@ -20,10 +20,12 @@ down:
 test: test-mysql test-pgsql
 
 test-mysql:
-	$(EXEC) env DB_CONNECTION=mysql DB_HOST=mysql DB_PORT=3306 DB_DATABASE=event_ops_test DB_USERNAME=event_ops DB_PASSWORD=secret vendor/bin/pest
+	$(EXEC) env DB_CONNECTION=mysql DB_HOST=mysql DB_PORT=3306 DB_DATABASE=event_ops_test DB_USERNAME=event_ops DB_PASSWORD=secret EXPECTED_DB_DRIVER=mysql php artisan tinker --execute='echo "Active DB driver: " . DB::getDriverName() . " (" . DB::selectOne("SELECT version() AS v")->v . ")\n";'
+	$(EXEC) env DB_CONNECTION=mysql DB_HOST=mysql DB_PORT=3306 DB_DATABASE=event_ops_test DB_USERNAME=event_ops DB_PASSWORD=secret EXPECTED_DB_DRIVER=mysql vendor/bin/pest
 
 test-pgsql:
-	$(EXEC) env DB_CONNECTION=pgsql DB_HOST=postgres DB_PORT=5432 DB_DATABASE=event_ops_test DB_USERNAME=event_ops DB_PASSWORD=secret vendor/bin/pest
+	$(EXEC) env DB_CONNECTION=pgsql DB_HOST=postgres DB_PORT=5432 DB_DATABASE=event_ops_test DB_USERNAME=event_ops DB_PASSWORD=secret EXPECTED_DB_DRIVER=pgsql php artisan tinker --execute='echo "Active DB driver: " . DB::getDriverName() . " (" . DB::selectOne("SELECT version() AS v")->v . ")\n";'
+	$(EXEC) env DB_CONNECTION=pgsql DB_HOST=postgres DB_PORT=5432 DB_DATABASE=event_ops_test DB_USERNAME=event_ops DB_PASSWORD=secret EXPECTED_DB_DRIVER=pgsql vendor/bin/pest
 
 lint:
 	$(EXEC) vendor/bin/pint --test
