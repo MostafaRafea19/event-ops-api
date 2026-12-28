@@ -18,4 +18,9 @@ final class TenantPolicy
     {
         return $user->roleInTenant($tenant)?->canManageTenant() ?? false;
     }
+
+    public function manageCatalog(User $user, Tenant $tenant): bool
+    {
+        return $user->roleInTenant($tenant)?->canManageCatalog() ?? false;
+    }
 }
