@@ -210,6 +210,45 @@ jobs:
       - name: Verify order.paid.v1 schema files match across services
         run: diff -u docs/events/order.paid.v1.schema.json services/notifications/schemas/order.paid.v1.schema.json
 
+  frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      - name: Lint (frontend)
+        run: npm run lint
+      - name: Typecheck (frontend)
+        run: npm run typecheck
+      - name: Component tests (frontend)
+        run: npm test
+      - name: Build (frontend)
+        run: npm run build
+
+  terraform:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: infra/terraform
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: '1.10.0'
+      - name: Terraform format check
+        run: terraform fmt -check -recursive
+      - name: Terraform init (no backend)
+        run: terraform init -backend=false
+      - name: Terraform validate
+        run: terraform validate
+
   docker-build:
     runs-on: ubuntu-latest
     steps:
