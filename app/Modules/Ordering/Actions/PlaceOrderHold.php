@@ -13,6 +13,7 @@ use App\Modules\Catalog\Models\Event;
 use App\Modules\Catalog\Models\PriceRule;
 use App\Modules\Catalog\Models\TicketType;
 use App\Modules\Catalog\Pricing\PricingCalculator;
+use App\Modules\Integration\Actions\OutboxWriter;
 use App\Modules\Ordering\DTOs\OrderLineInput;
 use App\Modules\Ordering\DTOs\PlaceOrderHoldInput;
 use App\Modules\Ordering\Enums\OrderStatus;
@@ -32,6 +33,7 @@ final readonly class PlaceOrderHold
 
     public function __construct(
         private PricingCalculator $pricingCalculator,
+        private OutboxWriter $outboxWriter,
     ) {}
 
     public function handle(PlaceOrderHoldInput $input): Order
@@ -309,6 +311,10 @@ final readonly class PlaceOrderHold
                 'line_total_minor' => $priced->lineTotalMinor,
                 'pricing_snapshot' => $priced->toSnapshot(),
             ]);
+        }
+
+        if ($isZeroTotal) {
+            $this->outboxWriter->recordOrderPaid($order, $now);
         }
 
         return $order->load('items');
