@@ -61,7 +61,10 @@ final readonly class ProcessWebhookEvent
                 ->lockForUpdate()
                 ->firstOrFail();
 
-            if ($payment->status === PaymentStatus::Pending) {
+            $canApply = $payment->status === PaymentStatus::Pending
+                || ($payment->status === PaymentStatus::Failed && $parsed->eventType === 'payment.succeeded');
+
+            if ($canApply) {
                 $this->applyPaymentEvent($payment, $order, $parsed, $processedAt);
             }
 

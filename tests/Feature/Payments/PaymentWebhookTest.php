@@ -13,6 +13,7 @@ use App\Modules\Ordering\Enums\OrderStatus;
 use App\Modules\Payments\Actions\ProcessWebhookEvent;
 use App\Modules\Payments\Actions\RecoverUnprocessedWebhooks;
 use App\Modules\Payments\Actions\StartPayment;
+use App\Modules\Payments\Contracts\PaymentGateway;
 use App\Modules\Payments\Enums\PaymentStatus;
 use App\Modules\Payments\Enums\WebhookEventStatus;
 use App\Modules\Payments\Gateways\FakeGateway;
@@ -109,11 +110,16 @@ it('stores valid webhook, dispatches queued job, handles duplicates idempotently
     expect(WebhookEvent::query()->count())->toBe(1);
     Queue::assertPushed(ProcessWebhookEventJob::class, 1);
 
-    // Simulate an event whose initial dispatch failed and aged past grace period
+    // Simulate an event whose initial dispatch failed: 4 minutes old is within the 5-minute grace window
     $stale = WebhookEvent::query()->firstOrFail();
-    $stale->update(['received_at' => CarbonImmutable::now('UTC')->subMinutes(2)]);
+    $stale->update(['received_at' => CarbonImmutable::now('UTC')->subMinutes(4)]);
 
-    $recovered = app(RecoverUnprocessedWebhooks::class)->handle(graceSeconds: 30);
+    expect(app(RecoverUnprocessedWebhooks::class)->handle())->toBe(0);
+
+    // At 5 minutes old it is picked up by the default recovery sweeper
+    $stale->update(['received_at' => CarbonImmutable::now('UTC')->subMinutes(5)]);
+
+    $recovered = app(RecoverUnprocessedWebhooks::class)->handle();
     expect($recovered)->toBe(1);
     Queue::assertPushed(ProcessWebhookEventJob::class, 2);
 
@@ -171,7 +177,7 @@ it('re-claims stock and marks an expired order paid when stock is still availabl
     ]);
 
     $order = app(PlaceOrderHold::class)->handle(new PlaceOrderHoldInput($tenant->id, $event->id, 'late@example.com', [new OrderLineInput($ticketType->id, 3)], now: $t0));
-    $payment = app(StartPayment::class)->handle($tenant->id, $order->id);
+    $payment = app(StartPayment::class)->handle($tenant->id, $order->id, $t0);
 
     app(ExpireOverdueOrders::class)->handle(now: CarbonImmutable::now('UTC'));
     expect($order->refresh()->status)->toBe(OrderStatus::Expired)
@@ -201,7 +207,7 @@ it('moves an expired order to refund_required when no stock is left for a late p
     ]);
 
     $order = app(PlaceOrderHold::class)->handle(new PlaceOrderHoldInput($tenant->id, $event->id, 'late@example.com', [new OrderLineInput($ticketType->id, 3)], now: $t0));
-    $payment = app(StartPayment::class)->handle($tenant->id, $order->id);
+    $payment = app(StartPayment::class)->handle($tenant->id, $order->id, $t0);
 
     app(ExpireOverdueOrders::class)->handle(now: CarbonImmutable::now('UTC'));
 
@@ -252,16 +258,19 @@ it('keeps order paid and flags an extra payment for refund when already paid by 
 
     $order = app(PlaceOrderHold::class)->handle(new PlaceOrderHoldInput($tenant->id, $event->id, 'dup@example.com', [new OrderLineInput($ticketType->id, 2)]));
     $payment1 = app(StartPayment::class)->handle($tenant->id, $order->id);
-    $payment2 = app(StartPayment::class)->handle($tenant->id, $order->id);
 
+    // First attempt fails so a second payment attempt can be started
     postSignedWebhook([
-        'event_id' => 'evt_first_pay',
-        'event_type' => 'payment.succeeded',
+        'event_id' => 'evt_first_pay_fail',
+        'event_type' => 'payment.failed',
         'provider_payment_id' => $payment1->provider_payment_id,
         'amount_minor' => 10000,
         'currency' => 'USD',
     ])->assertStatus(202);
 
+    $payment2 = app(StartPayment::class)->handle($tenant->id, $order->id);
+
+    // Payment 2 succeeds first, settling the order
     postSignedWebhook([
         'event_id' => 'evt_second_pay',
         'event_type' => 'payment.succeeded',
@@ -270,9 +279,18 @@ it('keeps order paid and flags an extra payment for refund when already paid by 
         'currency' => 'USD',
     ])->assertStatus(202);
 
+    // Payment 1 also later reports success -> order stays paid, payment 1 flagged for refund
+    postSignedWebhook([
+        'event_id' => 'evt_first_pay_late_ok',
+        'event_type' => 'payment.succeeded',
+        'provider_payment_id' => $payment1->provider_payment_id,
+        'amount_minor' => 10000,
+        'currency' => 'USD',
+    ])->assertStatus(202);
+
     expect($order->refresh()->status)->toBe(OrderStatus::Paid)
-        ->and($payment1->refresh()->status)->toBe(PaymentStatus::Succeeded)
-        ->and($payment2->refresh()->status)->toBe(PaymentStatus::RefundRequired)
+        ->and($payment2->refresh()->status)->toBe(PaymentStatus::Succeeded)
+        ->and($payment1->refresh()->status)->toBe(PaymentStatus::RefundRequired)
         ->and($ticketType->refresh()->held_quantity)->toBe(0)
         ->and($ticketType->sold_quantity)->toBe(2);
 });
@@ -331,4 +349,65 @@ it('leaves order pending when a payment fails', function (): void {
     $attemptsBefore = $eventRow->attempts;
     app(ProcessWebhookEvent::class)->handle($eventRow->id);
     expect($eventRow->refresh()->attempts)->toBe($attemptsBefore);
+});
+
+it('rejects all webhooks when webhook_secret is missing from configuration', function (): void {
+    Queue::fake();
+
+    config(['payments.webhook_secret' => null]);
+    app()->forgetInstance(PaymentGateway::class);
+
+    $payload = [
+        'event_id' => 'evt_no_secret',
+        'event_type' => 'payment.succeeded',
+        'provider_payment_id' => 'fake_pay_x',
+        'amount_minor' => 5000,
+        'currency' => 'USD',
+    ];
+
+    $ts = CarbonImmutable::now('UTC')->getTimestamp();
+    $rawBody = json_encode($payload, JSON_THROW_ON_ERROR);
+    $sigWithEmpty = FakeGateway::sign($rawBody, $ts, '');
+
+    postSignedWebhook($payload, timestamp: $ts, signatureOverride: $sigWithEmpty)
+        ->assertUnauthorized()
+        ->assertHeader('Content-Type', 'application/problem+json');
+
+    expect(WebhookEvent::query()->count())->toBe(0);
+    Queue::assertNothingPushed();
+});
+
+it('handles payment.succeeded even when the payment was previously marked failed', function (): void {
+    $tenant = Tenant::factory()->create();
+    $event = Event::factory()->for($tenant)->published()->create(['currency' => 'USD']);
+    $ticketType = TicketType::factory()->for($tenant)->for($event)->create(['base_price_minor' => 5000, 'capacity' => 10]);
+
+    $order = app(PlaceOrderHold::class)->handle(new PlaceOrderHoldInput($tenant->id, $event->id, 'recover@example.com', [new OrderLineInput($ticketType->id, 2)]));
+    $payment = app(StartPayment::class)->handle($tenant->id, $order->id);
+
+    postSignedWebhook([
+        'event_id' => 'evt_fail_first',
+        'event_type' => 'payment.failed',
+        'provider_payment_id' => $payment->provider_payment_id,
+        'amount_minor' => 10000,
+        'currency' => 'USD',
+    ])->assertStatus(202);
+
+    expect($payment->refresh()->status)->toBe(PaymentStatus::Failed)
+        ->and($order->refresh()->status)->toBe(OrderStatus::Pending);
+
+    // Later, provider sends payment.succeeded for the same payment -> must settle!
+    postSignedWebhook([
+        'event_id' => 'evt_succeed_after_fail',
+        'event_type' => 'payment.succeeded',
+        'provider_payment_id' => $payment->provider_payment_id,
+        'amount_minor' => 10000,
+        'currency' => 'USD',
+    ])->assertStatus(202);
+
+    expect($payment->refresh()->status)->toBe(PaymentStatus::Succeeded)
+        ->and($payment->paid_at)->not->toBeNull()
+        ->and($order->refresh()->status)->toBe(OrderStatus::Paid)
+        ->and($ticketType->refresh()->held_quantity)->toBe(0)
+        ->and($ticketType->sold_quantity)->toBe(2);
 });

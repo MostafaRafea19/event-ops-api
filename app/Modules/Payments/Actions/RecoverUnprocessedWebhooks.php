@@ -11,7 +11,9 @@ use Carbon\CarbonImmutable;
 
 final class RecoverUnprocessedWebhooks
 {
-    public function handle(?CarbonImmutable $now = null, int $graceSeconds = 30, int $batchSize = 100): int
+    public const int DEFAULT_GRACE_SECONDS = 300;
+
+    public function handle(?CarbonImmutable $now = null, int $graceSeconds = self::DEFAULT_GRACE_SECONDS, int $batchSize = 100): int
     {
         $cutoff = ($now ?? CarbonImmutable::now('UTC'))->utc()->subSeconds($graceSeconds);
         $dispatched = 0;

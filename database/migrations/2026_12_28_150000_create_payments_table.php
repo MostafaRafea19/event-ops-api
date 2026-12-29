@@ -20,7 +20,7 @@ return new class extends Migration
             $table->unsignedBigInteger('tenant_id');
             $table->unsignedBigInteger('order_id');
             $table->string('provider', 32);
-            $table->string('provider_payment_id', 128);
+            $table->string('provider_payment_id', 128)->nullable();
             $table->string('status', 24)->default('pending');
             $table->bigInteger('amount_minor');
             $table->char('currency', 3);

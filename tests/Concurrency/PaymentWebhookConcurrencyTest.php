@@ -168,7 +168,7 @@ it('keeps stock and order state consistent when payment webhook and expiry race 
         lines: [new OrderLineInput($ticketType->id, 4)],
         now: $t0,
     ));
-    $payment = app(StartPayment::class)->handle($tenant->id, $order->id);
+    $payment = app(StartPayment::class)->handle($tenant->id, $order->id, $t0);
 
     $eventId = 'evt_race_expire_'.bin2hex(random_bytes(6));
     $this->createdWebhookEventIds[] = $eventId;

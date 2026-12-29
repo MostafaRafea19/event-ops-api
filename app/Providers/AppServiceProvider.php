@@ -28,9 +28,8 @@ final class AppServiceProvider extends ServiceProvider
         $this->app->scoped(TenantContext::class);
         $this->app->singleton(PricingCalculator::class, static fn (): PricingCalculator => PricingCalculator::default());
         $this->app->singleton(PaymentGateway::class, static function (): PaymentGateway {
-            /** @var string $secret */
-            $secret = config('payments.webhook_secret', '');
-            /** @var int $tolerance */
+            $rawSecret = config('payments.webhook_secret');
+            $secret = is_string($rawSecret) ? $rawSecret : '';
             $tolerance = (int) config('payments.webhook_tolerance_seconds', 300);
 
             return new FakeGateway($secret, $tolerance);

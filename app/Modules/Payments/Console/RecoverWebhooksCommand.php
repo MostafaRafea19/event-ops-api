@@ -9,7 +9,7 @@ use Illuminate\Console\Command;
 
 final class RecoverWebhooksCommand extends Command
 {
-    protected $signature = 'payments:recover-webhooks {--grace=30 : Minimum age in seconds before re-dispatching} {--batch=100 : Maximum events per batch}';
+    protected $signature = 'payments:recover-webhooks {--grace=300 : Minimum age in seconds before re-dispatching} {--batch=100 : Maximum events per batch}';
 
     protected $description = 'Re-dispatch unprocessed webhook events whose initial queue dispatch failed.';
 

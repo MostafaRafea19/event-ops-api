@@ -16,7 +16,7 @@ use Illuminate\Support\Carbon;
  * @property int $tenant_id
  * @property int $order_id
  * @property string $provider
- * @property string $provider_payment_id
+ * @property string|null $provider_payment_id
  * @property PaymentStatus $status
  * @property int $amount_minor
  * @property string $currency

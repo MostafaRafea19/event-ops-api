@@ -104,6 +104,7 @@ jobs:
           DB_PASSWORD: secret
           REDIS_HOST: 127.0.0.1
           EXPECTED_DB_DRIVER: ${{ matrix.db }}
+          PAYMENT_WEBHOOK_SECRET: whsec_test_secret
         run: vendor/bin/pest
 
   docker-build:

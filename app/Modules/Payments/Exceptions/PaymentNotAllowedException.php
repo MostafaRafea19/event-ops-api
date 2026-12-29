@@ -17,4 +17,9 @@ final class PaymentNotAllowedException extends RuntimeException
     {
         return new self("Order #{$orderId} has a zero total and does not require payment.");
     }
+
+    public static function orderExpired(int $orderId): self
+    {
+        return new self("Order #{$orderId} hold has expired and cannot start a payment.");
+    }
 }
