@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Catalog\Http\Controllers\Admin;
 
+use App\Http\Responses\ProblemDetails;
 use App\Modules\Catalog\Actions\CreateEvent;
 use App\Modules\Catalog\Actions\UpdateEvent;
 use App\Modules\Catalog\Enums\EventStatus;
@@ -11,10 +12,12 @@ use App\Modules\Catalog\Http\Requests\StoreEventRequest;
 use App\Modules\Catalog\Http\Requests\UpdateEventRequest;
 use App\Modules\Catalog\Http\Resources\EventResource;
 use App\Modules\Tenancy\Support\TenantContext;
+use Illuminate\Database\QueryException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 use Illuminate\Http\Response;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 
 final class EventController
@@ -65,13 +68,24 @@ final class EventController
         return new EventResource($action->handle($model, $request->validated()));
     }
 
-    public function destroy(int $event, TenantContext $context): Response
+    public function destroy(int $event, TenantContext $context): Response|JsonResponse
     {
         $tenant = $context->tenant();
         Gate::authorize('manageCatalog', $tenant);
 
         $model = $tenant->events()->findOrFail($event);
-        $model->delete();
+
+        try {
+            DB::transaction(static function () use ($model): void {
+                $model->delete();
+            });
+        } catch (QueryException $e) {
+            if (in_array((string) $e->getCode(), ['23000', '23503'], true)) {
+                return ProblemDetails::conflict('Cannot delete an event that has existing orders.');
+            }
+
+            throw $e;
+        }
 
         return new Response(status: 204);
     }
