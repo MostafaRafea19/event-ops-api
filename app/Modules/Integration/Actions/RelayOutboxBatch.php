@@ -6,8 +6,10 @@ namespace App\Modules\Integration\Actions;
 
 use App\Modules\Integration\Contracts\MessagePublisher;
 use App\Modules\Integration\Enums\OutboxStatus;
+use App\Modules\Integration\Exceptions\BrokerConnectionException;
 use App\Modules\Integration\Models\OutboxMessage;
 use Carbon\CarbonImmutable;
+use Closure;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -20,24 +22,43 @@ final readonly class RelayOutboxBatch
         private MessagePublisher $publisher,
     ) {}
 
+    /**
+     * @param  (Closure(): CarbonImmutable)|null  $clock
+     */
     public function handle(
         int $batchSize = 50,
         int $leaseSeconds = 30,
         ?string $workerId = null,
         ?CarbonImmutable $now = null,
+        int $leaseSafetyMarginSeconds = 5,
+        ?Closure $clock = null,
     ): int {
         $at = ($now ?? CarbonImmutable::now('UTC'))->utc();
         $resolvedWorkerId = $workerId ?? 'relay-'.Str::uuid()->toString();
+        $leaseUntil = $at->addSeconds($leaseSeconds);
+        $currentClock = $clock ?? ($now !== null
+            ? static fn (): CarbonImmutable => $at
+            : static fn (): CarbonImmutable => CarbonImmutable::now('UTC'));
 
         $claimed = $this->claimBatch($batchSize, $resolvedWorkerId, $leaseSeconds, $at);
         if ($claimed->isEmpty()) {
             return 0;
         }
 
+        $messages = $claimed->values()->all();
+        $total = count($messages);
         $publishedCount = 0;
 
         // Publish strictly outside any database transaction or row lock.
-        foreach ($claimed as $message) {
+        for ($index = 0; $index < $total; $index++) {
+            $message = $messages[$index];
+            $currentTime = $currentClock()->utc();
+
+            if ($currentTime->addSeconds($leaseSafetyMarginSeconds)->gte($leaseUntil)) {
+                $this->releaseLeases(array_slice($messages, $index), $resolvedWorkerId);
+                break;
+            }
+
             try {
                 $this->publisher->publish($message);
 
@@ -46,13 +67,25 @@ final readonly class RelayOutboxBatch
                     ->where('leased_by', $resolvedWorkerId)
                     ->update([
                         'status' => OutboxStatus::Published->value,
-                        'published_at' => Carbon::instance($at),
+                        'published_at' => Carbon::instance($currentClock()->utc()),
                         'leased_by' => null,
                         'leased_until' => null,
                         'last_error' => null,
                     ]);
 
                 $publishedCount++;
+            } catch (BrokerConnectionException $e) {
+                report($e);
+
+                OutboxMessage::query()
+                    ->whereKey($message->id)
+                    ->where('leased_by', $resolvedWorkerId)
+                    ->update([
+                        'last_error' => Str::limit($e->getMessage(), 1000),
+                    ]);
+
+                $this->releaseLeases(array_slice($messages, $index + 1), $resolvedWorkerId);
+                break;
             } catch (Throwable $e) {
                 report($e);
 
@@ -121,5 +154,26 @@ final readonly class RelayOutboxBatch
         });
 
         return $rows;
+    }
+
+    /**
+     * @param  list<OutboxMessage>  $remaining
+     */
+    private function releaseLeases(array $remaining, string $workerId): void
+    {
+        if ($remaining === []) {
+            return;
+        }
+
+        $ids = array_map(static fn (OutboxMessage $row): int => $row->id, $remaining);
+
+        OutboxMessage::query()
+            ->whereIn('id', $ids)
+            ->where('leased_by', $workerId)
+            ->where('status', OutboxStatus::Pending->value)
+            ->update([
+                'leased_by' => null,
+                'leased_until' => null,
+            ]);
     }
 }

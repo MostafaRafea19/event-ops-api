@@ -7,13 +7,15 @@ EXEC_NOTIFICATIONS := $(COMPOSE) exec -T notifications
 setup:
 	@test -f .env || cp .env.example .env
 	@test -f services/notifications/.env || cp services/notifications/.env.example services/notifications/.env
-	$(COMPOSE) up -d --build
+	$(COMPOSE) build
+	$(COMPOSE) up -d app nginx mysql postgres redis rabbitmq
 	$(EXEC) composer install --no-interaction
 	$(EXEC) php artisan key:generate --force
 	$(EXEC) php artisan migrate --force
 	$(EXEC) php artisan db:seed --force
-	$(EXEC_NOTIFICATIONS) composer install --no-interaction
-	$(EXEC_NOTIFICATIONS) php artisan migrate --force
+	$(COMPOSE) run --rm --no-deps notifications composer install --no-interaction
+	$(COMPOSE) run --rm notifications php artisan migrate --force
+	$(COMPOSE) up -d
 
 up:
 	$(COMPOSE) up -d

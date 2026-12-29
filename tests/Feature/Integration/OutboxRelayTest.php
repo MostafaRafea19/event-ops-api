@@ -8,6 +8,7 @@ use App\Modules\Catalog\Models\TicketType;
 use App\Modules\Integration\Actions\RelayOutboxBatch;
 use App\Modules\Integration\Contracts\MessagePublisher;
 use App\Modules\Integration\Enums\OutboxStatus;
+use App\Modules\Integration\Exceptions\BrokerConnectionException;
 use App\Modules\Integration\Models\OutboxMessage;
 use App\Modules\Ordering\Actions\PlaceOrderHold;
 use App\Modules\Ordering\DTOs\OrderLineInput;
@@ -137,4 +138,98 @@ it('keeps rows under an active lease skipped and retries them once the lease exp
     expect($message->status)->toBe(OutboxStatus::Published)
         ->and($message->attempts)->toBe(2)
         ->and($message->last_error)->toBeNull();
+});
+
+it('stops the batch on broker connection failure and releases unpublished rows immediately', function (): void {
+    $tenant = Tenant::factory()->create();
+    $now = CarbonImmutable::parse('2026-07-01 12:00:00', 'UTC');
+    $msg1 = createPendingOutboxMessage($tenant, $now);
+    $msg2 = createPendingOutboxMessage($tenant, $now);
+    $msg3 = createPendingOutboxMessage($tenant, $now);
+
+    $attempted = [];
+    $publisher = new class($attempted) implements MessagePublisher
+    {
+        /** @param list<int> $attempted */
+        public function __construct(private array &$attempted) {}
+
+        public function publish(OutboxMessage $message): void
+        {
+            $this->attempted[] = $message->id;
+            throw new BrokerConnectionException('RabbitMQ socket closed');
+        }
+    };
+
+    $relay = new RelayOutboxBatch($publisher);
+    $published = $relay->handle(batchSize: 10, leaseSeconds: 30, workerId: 'worker-conn', now: $now);
+
+    $msg1->refresh();
+    $msg2->refresh();
+    $msg3->refresh();
+
+    expect($published)->toBe(0)
+        ->and($attempted)->toBe([$msg1->id])
+        ->and($msg1->status)->toBe(OutboxStatus::Pending)
+        ->and($msg1->last_error)->toContain('RabbitMQ socket closed')
+        ->and($msg2->status)->toBe(OutboxStatus::Pending)
+        ->and($msg2->leased_by)->toBeNull()
+        ->and($msg2->leased_until)->toBeNull()
+        ->and($msg3->status)->toBe(OutboxStatus::Pending)
+        ->and($msg3->leased_by)->toBeNull()
+        ->and($msg3->leased_until)->toBeNull();
+});
+
+it('stops the batch when the lease is close to expiring and releases unpublished rows', function (): void {
+    $tenant = Tenant::factory()->create();
+    $now = CarbonImmutable::parse('2026-07-01 12:00:00', 'UTC');
+    $msg1 = createPendingOutboxMessage($tenant, $now);
+    $msg2 = createPendingOutboxMessage($tenant, $now);
+    $msg3 = createPendingOutboxMessage($tenant, $now);
+
+    $currentTime = $now;
+    $publishedIds = [];
+
+    $publisher = new class($publishedIds, $currentTime) implements MessagePublisher
+    {
+        /** @param list<int> $publishedIds */
+        public function __construct(
+            private array &$publishedIds,
+            private CarbonImmutable &$currentTime,
+        ) {}
+
+        public function publish(OutboxMessage $message): void
+        {
+            $this->publishedIds[] = $message->id;
+            // Simulate a slow publish that leaves only 2 seconds on a 10-second lease.
+            $this->currentTime = $this->currentTime->addSeconds(8);
+        }
+    };
+
+    $clock = static function () use (&$currentTime): CarbonImmutable {
+        return $currentTime;
+    };
+
+    $relay = new RelayOutboxBatch($publisher);
+    $published = $relay->handle(
+        batchSize: 10,
+        leaseSeconds: 10,
+        workerId: 'worker-slow',
+        now: $now,
+        leaseSafetyMarginSeconds: 3,
+        clock: $clock,
+    );
+
+    $msg1->refresh();
+    $msg2->refresh();
+    $msg3->refresh();
+
+    expect($published)->toBe(1)
+        ->and($publishedIds)->toBe([$msg1->id])
+        ->and($msg1->status)->toBe(OutboxStatus::Published)
+        ->and($msg2->status)->toBe(OutboxStatus::Pending)
+        ->and($msg2->leased_by)->toBeNull()
+        ->and($msg2->leased_until)->toBeNull()
+        ->and($msg3->status)->toBe(OutboxStatus::Pending)
+        ->and($msg3->leased_by)->toBeNull()
+        ->and($msg3->leased_until)->toBeNull();
 });

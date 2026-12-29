@@ -235,3 +235,54 @@ it('retries temporary errors 3 times with delay on real RabbitMQ then dead-lette
         cleanupTopology($connParams, $names);
     }
 });
+
+it('does not acknowledge the original message if mandatory publish to the DLQ is returned as unroutable', function (): void {
+    $suffix = Str::lower(Str::random(8));
+    $processor = app(ProcessOrderPaidMessage::class);
+    [$consumer, $names, $connParams] = makeIsolatedTopology($suffix, $processor);
+
+    try {
+        [$host, $port, $user, $password, $vhost] = $connParams;
+        $conn = new AMQPStreamConnection($host, $port, $user, $password, $vhost);
+        $ch = $conn->channel();
+        $consumer->declareTopology($ch);
+
+        // Unbind DLQ so mandatory publish to DLX is returned as unroutable.
+        $ch->queue_unbind($names['dlq'], $names['dlx'], $names['dlq']);
+        $ch->close();
+        $conn->close();
+
+        publishRawToExchange($connParams, $names['exchange'], $names['routing_key'], '{"invalid":true}');
+
+        // Use a consumer that does not re-bind the DLQ (skip declareTopology by deleting binding right after? Wait: consume() calls declareTopology!).
+        // Instead, pass a mismatched dlq routing key so DLX has no binding for it.
+        $misroutedConsumer = new RabbitMqConsumer(
+            processor: $processor,
+            host: $host,
+            port: $port,
+            user: $user,
+            password: $password,
+            vhost: $vhost,
+            exchange: $names['exchange'],
+            queue: $names['queue'],
+            routingKey: $names['routing_key'],
+            retryExchange: $names['retry_exchange'],
+            retryQueue: $names['retry_queue'],
+            retryDelayMs: 150,
+            maxRetries: 3,
+            dlx: $names['dlx'],
+            dlq: $names['dlq'],
+            declareTopologyOnConsume: false,
+        );
+
+        expect(fn () => $misroutedConsumer->consume(maxMessages: 1, timeoutSeconds: 3.0))
+            ->toThrow(RuntimeException::class);
+
+        // Because the original message was NOT acknowledged, it remains in the main queue.
+        $stillInQueue = popOneFromQueue($connParams, $names['queue']);
+        expect($stillInQueue)->not->toBeNull()
+            ->and($stillInQueue->getBody())->toBe('{"invalid":true}');
+    } finally {
+        cleanupTopology($connParams, $names);
+    }
+});

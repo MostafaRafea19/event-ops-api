@@ -12,6 +12,7 @@ use PhpAmqpLib\Connection\AMQPStreamConnection;
 use PhpAmqpLib\Exception\AMQPTimeoutException;
 use PhpAmqpLib\Message\AMQPMessage;
 use PhpAmqpLib\Wire\AMQPTable;
+use RuntimeException;
 use Throwable;
 
 final class RabbitMqConsumer
@@ -32,6 +33,7 @@ final class RabbitMqConsumer
         private readonly int $maxRetries,
         private readonly string $dlx,
         private readonly string $dlq,
+        private readonly bool $declareTopologyOnConsume = true,
     ) {}
 
     public function declareTopology(AMQPChannel $channel): void
@@ -67,7 +69,9 @@ final class RabbitMqConsumer
         $publishChannel = $connection->channel();
         $publishChannel->confirm_select();
 
-        $this->declareTopology($consumeChannel);
+        if ($this->declareTopologyOnConsume) {
+            $this->declareTopology($consumeChannel);
+        }
         $consumeChannel->basic_qos(0, 10, false);
 
         $handled = 0;
@@ -194,14 +198,47 @@ final class RabbitMqConsumer
         string $body,
         array $headers,
     ): void {
+        $acked = false;
+        $nacked = false;
+        $returned = false;
+        $returnReplyText = '';
+
+        $publishChannel->set_ack_handler(static function () use (&$acked): void {
+            $acked = true;
+        });
+
+        $publishChannel->set_nack_handler(static function () use (&$nacked): void {
+            $nacked = true;
+        });
+
+        $publishChannel->set_return_listener(static function (
+            int $replyCode,
+            string $replyText,
+        ) use (&$returned, &$returnReplyText): void {
+            $returned = true;
+            $returnReplyText = "{$replyCode} {$replyText}";
+        });
+
         $outbound = new AMQPMessage($body, [
             'content_type' => 'application/json',
             'delivery_mode' => AMQPMessage::DELIVERY_MODE_PERSISTENT,
             'application_headers' => new AMQPTable($headers),
         ]);
 
-        $publishChannel->basic_publish($outbound, $exchange, $routingKey);
+        $publishChannel->basic_publish($outbound, $exchange, $routingKey, mandatory: true);
         $publishChannel->wait_for_pending_acks_returns(5.0);
+
+        if ($returned) {
+            throw new RuntimeException(
+                "RabbitMQ returned unroutable message for [{$exchange}:{$routingKey}] ({$returnReplyText}).",
+            );
+        }
+
+        if ($nacked || ! $acked) {
+            throw new RuntimeException(
+                "RabbitMQ did not confirm publish for [{$exchange}:{$routingKey}].",
+            );
+        }
     }
 
     private function extractRetryCount(AMQPMessage $message): int

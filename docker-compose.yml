@@ -40,6 +40,31 @@ services:
       context: .
       target: dev
     command: php artisan queue:work redis --sleep=1 --tries=3 --backoff=5
+    restart: unless-stopped
+    volumes:
+      - .:/var/www/html
+    environment:
+      APP_ENV: local
+      DB_CONNECTION: mysql
+      DB_HOST: mysql
+      DB_PORT: 3306
+      DB_DATABASE: event_ops
+      DB_USERNAME: event_ops
+      DB_PASSWORD: secret
+      REDIS_HOST: redis
+      RABBITMQ_HOST: rabbitmq
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  scheduler:
+    build:
+      context: .
+      target: dev
+    command: php artisan schedule:work
+    restart: unless-stopped
     volumes:
       - .:/var/www/html
     environment:
@@ -63,6 +88,7 @@ services:
       context: .
       target: dev
     command: php artisan outbox:relay --sleep=1 --batch=50 --lease=30
+    restart: unless-stopped
     volumes:
       - .:/var/www/html
     environment:
@@ -85,6 +111,7 @@ services:
     build:
       context: ./services/notifications
       target: dev
+    restart: unless-stopped
     volumes:
       - ./services/notifications:/var/www/notifications
     environment:

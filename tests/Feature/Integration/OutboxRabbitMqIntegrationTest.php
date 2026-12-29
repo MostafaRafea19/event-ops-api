@@ -123,3 +123,96 @@ it('publishes to real RabbitMQ with publisher confirms and resends after a crash
         $conn->close();
     }
 });
+
+it('keeps the outbox row pending when mandatory publish is returned as unroutable, then delivers once a queue is bound', function (): void {
+    $host = (string) config('outbox.rabbitmq.host', 'rabbitmq');
+    $port = (int) config('outbox.rabbitmq.port', 5672);
+    $user = (string) config('outbox.rabbitmq.user', 'guest');
+    $password = (string) config('outbox.rabbitmq.password', 'guest');
+    $vhost = (string) config('outbox.rabbitmq.vhost', '/');
+
+    $suffix = Str::lower(Str::random(8));
+    $exchange = "test.api.unroutable.{$suffix}";
+    $queue = "test.api.bound_later.{$suffix}";
+
+    $conn = new AMQPStreamConnection($host, $port, $user, $password, $vhost);
+    $channel = $conn->channel();
+    // Exchange exists, but NO queue is bound yet.
+    $channel->exchange_declare($exchange, 'topic', false, true, false);
+
+    $publisher = new RabbitMqPublisher(
+        host: $host,
+        port: $port,
+        user: $user,
+        password: $password,
+        vhost: $vhost,
+        exchange: $exchange,
+        confirmTimeoutSeconds: 5.0,
+    );
+
+    try {
+        $tenant = Tenant::factory()->create();
+        $now = CarbonImmutable::parse('2026-07-01 12:00:00', 'UTC');
+
+        $event = Event::factory()->for($tenant)->create([
+            'status' => EventStatus::Published,
+            'currency' => 'USD',
+            'starts_at' => CarbonImmutable::parse('2026-08-01 18:00:00', 'UTC'),
+            'ends_at' => CarbonImmutable::parse('2026-08-01 22:00:00', 'UTC'),
+        ]);
+
+        $ticketType = TicketType::factory()->for($event)->create([
+            'tenant_id' => $tenant->id,
+            'capacity' => 5,
+            'held_quantity' => 0,
+            'sold_quantity' => 0,
+            'base_price_minor' => 0,
+        ]);
+
+        app(PlaceOrderHold::class)->handle(new PlaceOrderHoldInput(
+            tenantId: $tenant->id,
+            eventId: $event->id,
+            customerEmail: 'unroutable@example.com',
+            lines: [new OrderLineInput($ticketType->id, 1)],
+            now: $now,
+        ));
+
+        /** @var OutboxMessage $row */
+        $row = OutboxMessage::query()->latest('id')->firstOrFail();
+
+        $relay = new RelayOutboxBatch($publisher);
+        $publishedFirst = $relay->handle(batchSize: 10, leaseSeconds: 30, workerId: 'worker-unroutable', now: $now);
+
+        $row->refresh();
+        expect($publishedFirst)->toBe(0)
+            ->and($row->status)->toBe(OutboxStatus::Pending)
+            ->and($row->last_error)->not->toBeNull();
+
+        // Bind a queue later and retry after lease expiry.
+        $channel->queue_declare($queue, false, true, false, false);
+        $channel->queue_bind($queue, $exchange, 'order.paid.v1');
+
+        $publishedSecond = $relay->handle(batchSize: 10, leaseSeconds: 30, workerId: 'worker-routable', now: $now->addSeconds(31));
+
+        $row->refresh();
+        expect($publishedSecond)->toBe(1)
+            ->and($row->status)->toBe(OutboxStatus::Published)
+            ->and($row->last_error)->toBeNull();
+
+        $delivered = $channel->basic_get($queue, true);
+        expect($delivered)->toBeInstanceOf(AMQPMessage::class);
+
+        /** @var array<string, mixed> $decoded */
+        $decoded = json_decode($delivered->getBody(), true, 512, JSON_THROW_ON_ERROR);
+        expect($decoded['message_id'])->toBe($row->message_id);
+    } finally {
+        $publisher->disconnect();
+        try {
+            $channel->queue_delete($queue);
+            $channel->exchange_delete($exchange);
+        } catch (Throwable) {
+        }
+        $channel->close();
+        $conn->close();
+    }
+});

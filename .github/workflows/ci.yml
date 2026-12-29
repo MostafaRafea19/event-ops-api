@@ -203,6 +203,13 @@ jobs:
       - name: Lint OpenAPI 3.1 spec
         run: npx --yes @redocly/cli@latest lint docs/openapi.yaml
 
+  event-schema-sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify order.paid.v1 schema files match across services
+        run: diff -u docs/events/order.paid.v1.schema.json services/notifications/schemas/order.paid.v1.schema.json
+
   docker-build:
     runs-on: ubuntu-latest
     steps:
