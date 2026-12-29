@@ -40,6 +40,8 @@ final class ConsumeOrderPaidCommand extends Command
             maxRetries: (int) config('rabbitmq.max_retries', 3),
             dlx: (string) config('rabbitmq.dlx', 'notifications.dlx'),
             dlq: (string) config('rabbitmq.dlq', 'notifications.order_paid.dlq'),
+            useTls: (bool) config('rabbitmq.tls', false),
+            tlsVerifyPeer: (bool) config('rabbitmq.tls_verify_peer', true),
         );
 
         $handled = $consumer->consume($maxMessages, $timeout);

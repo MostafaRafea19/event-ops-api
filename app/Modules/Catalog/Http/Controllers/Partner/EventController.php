@@ -26,6 +26,7 @@ final class EventController
             ->events()
             ->where('status', EventStatus::Published->value)
             ->orderBy('starts_at')
+            ->orderBy('id')
             ->cursorPaginate(25);
 
         return EventResource::collection($events);

@@ -210,11 +210,66 @@ jobs:
       - name: Verify order.paid.v1 schema files match across services
         run: diff -u docs/events/order.paid.v1.schema.json services/notifications/schemas/order.paid.v1.schema.json
 
+  frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      - name: Lint (frontend)
+        run: npm run lint
+      - name: Typecheck (frontend)
+        run: npm run typecheck
+      - name: Component tests (frontend)
+        run: npm test
+      - name: Build (frontend)
+        run: npm run build
+
+  terraform:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: infra/terraform
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: '1.10.0'
+      - name: Terraform format check
+        run: terraform fmt -check -recursive
+      - name: Terraform init (no backend)
+        run: terraform init -backend=false
+      - name: Terraform validate
+        run: terraform validate
+
   docker-build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Build API image
-        run: docker build --target base -t event-ops-api:ci .
-      - name: Build Notifications service image
-        run: docker build --target base -t event-ops-notifications:ci ./services/notifications
+      - name: Build production API image
+        run: docker build --target prod -t event-ops-api:prod .
+      - name: Smoke-test /up on production API image
+        run: |
+          docker run -d --name api-smoke -p 18080:8080 \
+            -e APP_ENV=production \
+            -e APP_KEY=base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= \
+            event-ops-api:prod
+          trap 'docker rm -f api-smoke || true' EXIT
+          for i in $(seq 1 15); do
+            if curl -fsS http://127.0.0.1:18080/up >/dev/null; then
+              echo "Production /up responded with 200 OK"
+              exit 0
+            fi
+            sleep 1
+          done
+          docker logs api-smoke
+          exit 1
+      - name: Build production Notifications service image
+        run: docker build --target prod -t event-ops-notifications:prod ./services/notifications

@@ -8,6 +8,7 @@ use App\Actions\ProcessOrderPaidMessage;
 use App\Exceptions\InvalidEventPayloadException;
 use Illuminate\Support\Facades\Log;
 use PhpAmqpLib\Channel\AMQPChannel;
+use PhpAmqpLib\Connection\AMQPSSLConnection;
 use PhpAmqpLib\Connection\AMQPStreamConnection;
 use PhpAmqpLib\Exception\AMQPTimeoutException;
 use PhpAmqpLib\Message\AMQPMessage;
@@ -34,6 +35,8 @@ final class RabbitMqConsumer
         private readonly string $dlx,
         private readonly string $dlq,
         private readonly bool $declareTopologyOnConsume = true,
+        private readonly bool $useTls = false,
+        private readonly bool $tlsVerifyPeer = true,
     ) {}
 
     public function declareTopology(AMQPChannel $channel): void
@@ -57,13 +60,25 @@ final class RabbitMqConsumer
 
     public function consume(?int $maxMessages = null, float $timeoutSeconds = 0.0): int
     {
-        $connection = new AMQPStreamConnection(
-            $this->host,
-            $this->port,
-            $this->user,
-            $this->password,
-            $this->vhost,
-        );
+        $connection = $this->useTls
+            ? new AMQPSSLConnection(
+                $this->host,
+                $this->port,
+                $this->user,
+                $this->password,
+                $this->vhost,
+                [
+                    'verify_peer' => $this->tlsVerifyPeer,
+                    'verify_peer_name' => $this->tlsVerifyPeer,
+                ],
+            )
+            : new AMQPStreamConnection(
+                $this->host,
+                $this->port,
+                $this->user,
+                $this->password,
+                $this->vhost,
+            );
 
         $consumeChannel = $connection->channel();
         $publishChannel = $connection->channel();

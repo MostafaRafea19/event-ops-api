@@ -44,6 +44,8 @@ final class AppServiceProvider extends ServiceProvider
             $vhost = config('outbox.rabbitmq.vhost', '/');
             $exchange = config('outbox.rabbitmq.exchange', 'event_ops.events');
             $timeout = config('outbox.rabbitmq.confirm_timeout_seconds', 5.0);
+            $useTls = (bool) config('outbox.rabbitmq.tls', false);
+            $tlsVerifyPeer = (bool) config('outbox.rabbitmq.tls_verify_peer', true);
 
             return new RabbitMqPublisher(
                 host: is_string($host) ? $host : 'rabbitmq',
@@ -53,6 +55,8 @@ final class AppServiceProvider extends ServiceProvider
                 vhost: is_string($vhost) ? $vhost : '/',
                 exchange: is_string($exchange) ? $exchange : 'event_ops.events',
                 confirmTimeoutSeconds: is_numeric($timeout) ? (float) $timeout : 5.0,
+                useTls: $useTls,
+                tlsVerifyPeer: $tlsVerifyPeer,
             );
         });
     }
@@ -64,6 +68,26 @@ final class AppServiceProvider extends ServiceProvider
         Sanctum::usePersonalAccessTokenModel(PersonalAccessToken::class);
 
         Gate::policy(Tenant::class, TenantPolicy::class);
+
+        RateLimiter::for('auth-login', static function (Request $request): Limit {
+            $email = $request->input('email');
+            $normalizedEmail = is_string($email) ? strtolower(trim($email)) : 'unknown';
+            $key = 'auth-login:'.$normalizedEmail.'|'.($request->ip() ?? 'unknown');
+
+            return Limit::perMinute(10)
+                ->by($key)
+                ->response(static function (Request $request, array $headers) {
+                    $normalizedHeaders = [];
+                    foreach ($headers as $name => $value) {
+                        $normalizedHeaders[(string) $name] = is_array($value) ? implode(', ', $value) : (string) $value;
+                    }
+
+                    return ProblemDetails::tooManyRequests(
+                        'Too many login attempts. Please try again later.',
+                        $normalizedHeaders,
+                    );
+                });
+        });
 
         RateLimiter::for('partner-api', static function (Request $request): Limit {
             $user = $request->user();
