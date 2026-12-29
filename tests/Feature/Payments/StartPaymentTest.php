@@ -152,7 +152,7 @@ it('saves the payment row first and calls the gateway outside any database trans
             return 'fake';
         }
 
-        public function createPaymentIntent(Order $order): PaymentIntentResult
+        public function createPaymentIntent(Order $order, string $idempotencyKey): PaymentIntentResult
         {
             $this->observedTxLevel = DB::transactionLevel();
             $existing = Payment::query()->where('order_id', $order->id)->first();
@@ -184,4 +184,117 @@ it('saves the payment row first and calls the gateway outside any database trans
         ->and($rowExistedBeforeGateway)->toBeTrue()
         ->and($providerRefWasNullBeforeGateway)->toBeTrue()
         ->and($payment->refresh()->provider_payment_id)->toBe('fake_pay_spy_123');
+});
+
+it('completes an incomplete pending payment instead of returning an empty checkout_url', function (): void {
+    $tenant = Tenant::factory()->create();
+    $owner = User::factory()->create();
+    $tenant->users()->attach($owner->id, ['role' => TenantRole::Owner->value]);
+    $token = (new CreatePartnerToken)->handle($owner, $tenant, 'partner-retry', ['orders:write'])->plainTextToken;
+
+    $event = Event::factory()->for($tenant)->published()->create(['currency' => 'USD']);
+    $ticket = TicketType::factory()->for($tenant)->for($event)->create(['base_price_minor' => 5000, 'capacity' => 10]);
+
+    $order = app(PlaceOrderHold::class)->handle(new PlaceOrderHoldInput(
+        tenantId: $tenant->id,
+        eventId: $event->id,
+        customerEmail: 'incomplete@example.com',
+        lines: [new OrderLineInput($ticket->id, 1)],
+    ));
+
+    // Simulate a prior call that saved the pending row and crashed before the gateway replied
+    $incomplete = Payment::query()->create([
+        'tenant_id' => $tenant->id,
+        'order_id' => $order->id,
+        'provider' => 'fake',
+        'provider_payment_id' => null,
+        'status' => PaymentStatus::Pending,
+        'amount_minor' => $order->total_minor,
+        'currency' => $order->currency,
+        'checkout_url' => null,
+        'raw_payload' => null,
+    ]);
+
+    $response = $this->withToken($token)
+        ->postJson("/api/v1/partner/orders/{$order->id}/payments")
+        ->assertCreated()
+        ->assertJsonPath('data.id', $incomplete->id);
+
+    expect($response->json('data.provider_payment_id'))->toBeString()->not->toBeEmpty()
+        ->and($response->json('data.checkout_url'))->toBeString()->not->toBeEmpty()
+        ->and(Payment::query()->where('order_id', $order->id)->count())->toBe(1);
+});
+
+it('retries safely after a gateway error using the same payment id as gateway idempotency key', function (): void {
+    $tenant = Tenant::factory()->create();
+    $event = Event::factory()->for($tenant)->published()->create(['currency' => 'USD']);
+    $ticket = TicketType::factory()->for($tenant)->for($event)->create(['base_price_minor' => 5000, 'capacity' => 10]);
+
+    $order = app(PlaceOrderHold::class)->handle(new PlaceOrderHoldInput(
+        tenantId: $tenant->id,
+        eventId: $event->id,
+        customerEmail: 'retry-idem@example.com',
+        lines: [new OrderLineInput($ticket->id, 1)],
+    ));
+
+    $seenKeys = [];
+    $attempts = 0;
+
+    $flakyGateway = new class($seenKeys, $attempts) implements PaymentGateway
+    {
+        /** @param list<string> $seenKeys */
+        public function __construct(
+            private array &$seenKeys,
+            private int &$attempts,
+        ) {}
+
+        public function provider(): string
+        {
+            return 'fake';
+        }
+
+        public function createPaymentIntent(Order $order, string $idempotencyKey): PaymentIntentResult
+        {
+            $this->attempts++;
+            $this->seenKeys[] = $idempotencyKey;
+
+            if ($this->attempts === 1) {
+                throw new RuntimeException('Simulated gateway timeout');
+            }
+
+            return new PaymentIntentResult(
+                provider: 'fake',
+                providerPaymentId: 'fake_pay_'.substr(hash('sha256', $idempotencyKey), 0, 16),
+                checkoutUrl: 'https://fake-pay.local/checkout/recovered',
+                rawPayload: ['idempotency_key' => $idempotencyKey],
+            );
+        }
+
+        public function verifyWebhookSignature(string $rawBody, string $signatureHeader, string $timestampHeader, CarbonImmutable $now): bool
+        {
+            return false;
+        }
+
+        public function parseWebhookEvent(string $rawBody): ParsedWebhookEvent
+        {
+            throw new LogicException('Not used');
+        }
+    };
+
+    $startPayment = new StartPayment($flakyGateway);
+
+    // Attempt 1 fails at gateway
+    expect(fn (): Payment => $startPayment->handle($tenant->id, $order->id))
+        ->toThrow(RuntimeException::class, 'Simulated gateway timeout');
+
+    // Attempt 2 reuses the same payment row and passes the exact same idempotency key
+    $payment = $startPayment->handle($tenant->id, $order->id);
+
+    expect(Payment::query()->where('order_id', $order->id)->count())->toBe(1)
+        ->and($seenKeys)->toHaveCount(2)
+        ->and($seenKeys[0])->toBe("payment:{$payment->id}")
+        ->and($seenKeys[1])->toBe("payment:{$payment->id}")
+        ->and($payment->status)->toBe(PaymentStatus::Pending)
+        ->and($payment->provider_payment_id)->not->toBeNull()
+        ->and($payment->checkout_url)->toBe('https://fake-pay.local/checkout/recovered');
 });

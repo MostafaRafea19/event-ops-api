@@ -1,0 +1,906 @@
+openapi: 3.1.0
+info:
+  title: Event Ops API
+  version: 1.0.0
+  description: >
+    Multi-tenant API for event organizers to manage events, general-admission ticket
+    inventory, pricing rules, orders, and payments.
+  license:
+    name: MIT
+    url: https://opensource.org/licenses/MIT
+servers:
+  - url: /
+    description: API server root
+
+tags:
+  - name: Auth
+    description: Admin authentication and token lifecycle endpoints.
+  - name: Admin Tenancy
+    description: Tenant context inspection and partner token management.
+  - name: Admin Catalog
+    description: Event, ticket type, and pricing rule management.
+  - name: Admin Orders
+    description: Admin order listing, inspection, cancellation, and sales summaries.
+  - name: Partner
+    description: External partner event catalog, ordering, and payment endpoints.
+  - name: Webhooks
+    description: HMAC-authenticated payment provider webhook ingestion.
+
+paths:
+  /api/v1/auth/login:
+    post:
+      operationId: authLogin
+      tags: [Auth]
+      security: []
+      summary: Authenticate an admin user and issue a bearer token
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email: { type: string, format: email }
+                password: { type: string }
+                device_name: { type: string, maxLength: 100 }
+      responses:
+        '200':
+          description: Token and tenant memberships
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  token: { type: string }
+                  token_type: { type: string, const: Bearer }
+                  user: { $ref: '#/components/schemas/User' }
+                  tenants:
+                    type: array
+                    items: { $ref: '#/components/schemas/Tenant' }
+        '401': { $ref: '#/components/responses/ProblemError' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+
+  /api/v1/auth/logout:
+    post:
+      operationId: authLogout
+      tags: [Auth]
+      summary: Revoke the current access token
+      security: [{ BearerAuth: [] }]
+      responses:
+        '204': { description: Token revoked }
+        '401': { $ref: '#/components/responses/ProblemError' }
+
+  /api/v1/admin/me:
+    get:
+      operationId: adminMe
+      tags: [Admin Tenancy]
+      summary: Return current user, resolved tenant, and role
+      security: [{ BearerAuth: [] }]
+      parameters: [{ $ref: '#/components/parameters/TenantHeader' }]
+      responses:
+        '200':
+          description: Current tenant context
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  user: { $ref: '#/components/schemas/User' }
+                  tenant: { $ref: '#/components/schemas/Tenant' }
+                  role: { type: string, enum: [owner, admin, operator, viewer] }
+        '400': { $ref: '#/components/responses/ProblemError' }
+        '401': { $ref: '#/components/responses/ProblemError' }
+        '403': { $ref: '#/components/responses/ProblemError' }
+        '404': { $ref: '#/components/responses/ProblemError' }
+
+  /api/v1/admin/tenants/{tenant}:
+    get:
+      operationId: adminShowTenant
+      tags: [Admin Tenancy]
+      summary: Retrieve the active tenant
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/TenantHeader' }
+        - { name: tenant, in: path, required: true, schema: { type: integer } }
+      responses:
+        '200':
+          description: Tenant details
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { $ref: '#/components/schemas/Tenant' }
+        '401': { $ref: '#/components/responses/ProblemError' }
+        '404': { $ref: '#/components/responses/ProblemError' }
+
+  /api/v1/admin/partner-tokens:
+    post:
+      operationId: adminCreatePartnerToken
+      tags: [Admin Tenancy]
+      summary: Issue a tenant-scoped partner API token with abilities and per-client rate limit
+      security: [{ BearerAuth: [] }]
+      parameters: [{ $ref: '#/components/parameters/TenantHeader' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, abilities]
+              properties:
+                name: { type: string, maxLength: 100 }
+                abilities:
+                  type: array
+                  minItems: 1
+                  items: { type: string, enum: ['events:read', 'orders:read', 'orders:write'] }
+                rate_limit_per_minute: { type: integer, minimum: 1, maximum: 1000 }
+      responses:
+        '201':
+          description: Partner token created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id: { type: integer }
+                  name: { type: string }
+                  tenant_id: { type: integer }
+                  abilities: { type: array, items: { type: string } }
+                  rate_limit_per_minute: { type: integer }
+                  token: { type: string }
+        '403': { $ref: '#/components/responses/ProblemError' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+
+  /api/v1/admin/events:
+    get:
+      operationId: adminListEvents
+      tags: [Admin Catalog]
+      summary: List events for the active tenant (cursor paginated)
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/TenantHeader' }
+        - { name: status, in: query, schema: { type: string, enum: [draft, published, cancelled] } }
+        - { name: cursor, in: query, schema: { type: string } }
+      responses:
+        '200':
+          description: Cursor-paginated event list
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { type: array, items: { $ref: '#/components/schemas/Event' } }
+        '401': { $ref: '#/components/responses/ProblemError' }
+    post:
+      operationId: adminCreateEvent
+      tags: [Admin Catalog]
+      summary: Create an event
+      security: [{ BearerAuth: [] }]
+      parameters: [{ $ref: '#/components/parameters/TenantHeader' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [title, timezone, starts_at, ends_at]
+              properties:
+                title: { type: string, maxLength: 200 }
+                slug: { type: string, maxLength: 120 }
+                status: { type: string, enum: [draft, published, cancelled] }
+                timezone: { type: string }
+                currency: { type: string, minLength: 3, maxLength: 3 }
+                starts_at: { type: string, format: date-time }
+                ends_at: { type: string, format: date-time }
+      responses:
+        '201':
+          description: Event created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { $ref: '#/components/schemas/Event' }
+        '403': { $ref: '#/components/responses/ProblemError' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+
+  /api/v1/admin/events/{event}:
+    get:
+      operationId: adminShowEvent
+      tags: [Admin Catalog]
+      summary: Show an event
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/TenantHeader' }
+        - { name: event, in: path, required: true, schema: { type: integer } }
+      responses:
+        '200':
+          description: Event details
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { $ref: '#/components/schemas/Event' }
+        '404': { $ref: '#/components/responses/ProblemError' }
+    patch:
+      operationId: adminUpdateEvent
+      tags: [Admin Catalog]
+      summary: Update an event (currency locked once ticket types exist)
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/TenantHeader' }
+        - { name: event, in: path, required: true, schema: { type: integer } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                title: { type: string, maxLength: 200 }
+                slug: { type: string, maxLength: 120 }
+                status: { type: string, enum: [draft, published, cancelled] }
+                timezone: { type: string }
+                currency: { type: string, minLength: 3, maxLength: 3 }
+                starts_at: { type: string, format: date-time }
+                ends_at: { type: string, format: date-time }
+      responses:
+        '200':
+          description: Event updated
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { $ref: '#/components/schemas/Event' }
+        '403': { $ref: '#/components/responses/ProblemError' }
+        '404': { $ref: '#/components/responses/ProblemError' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+    delete:
+      operationId: adminDeleteEvent
+      tags: [Admin Catalog]
+      summary: Delete an event
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/TenantHeader' }
+        - { name: event, in: path, required: true, schema: { type: integer } }
+      responses:
+        '204': { description: Event deleted }
+        '403': { $ref: '#/components/responses/ProblemError' }
+        '404': { $ref: '#/components/responses/ProblemError' }
+
+  /api/v1/admin/events/{event}/ticket-types:
+    get:
+      operationId: adminListTicketTypes
+      tags: [Admin Catalog]
+      summary: List ticket types for an event
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/TenantHeader' }
+        - { name: event, in: path, required: true, schema: { type: integer } }
+      responses:
+        '200':
+          description: Ticket types
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { type: array, items: { $ref: '#/components/schemas/TicketType' } }
+        '404': { $ref: '#/components/responses/ProblemError' }
+    post:
+      operationId: adminCreateTicketType
+      tags: [Admin Catalog]
+      summary: Create a ticket type
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/TenantHeader' }
+        - { name: event, in: path, required: true, schema: { type: integer } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, base_price_minor, capacity]
+              properties:
+                name: { type: string, maxLength: 150 }
+                base_price_minor: { type: integer, minimum: 0, maximum: 100000000 }
+                capacity: { type: integer, minimum: 0, maximum: 1000000 }
+                sales_starts_at: { type: [string, 'null'], format: date-time }
+                sales_ends_at: { type: [string, 'null'], format: date-time }
+      responses:
+        '201':
+          description: Ticket type created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { $ref: '#/components/schemas/TicketType' }
+        '403': { $ref: '#/components/responses/ProblemError' }
+        '404': { $ref: '#/components/responses/ProblemError' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+
+  /api/v1/admin/events/{event}/ticket-types/{ticketType}:
+    patch:
+      operationId: adminUpdateTicketType
+      tags: [Admin Catalog]
+      summary: Update a ticket type (capacity cannot drop below held + sold)
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/TenantHeader' }
+        - { name: event, in: path, required: true, schema: { type: integer } }
+        - { name: ticketType, in: path, required: true, schema: { type: integer } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name: { type: string, maxLength: 150 }
+                base_price_minor: { type: integer, minimum: 0, maximum: 100000000 }
+                capacity: { type: integer, minimum: 0, maximum: 1000000 }
+                sales_starts_at: { type: [string, 'null'], format: date-time }
+                sales_ends_at: { type: [string, 'null'], format: date-time }
+      responses:
+        '200':
+          description: Ticket type updated
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { $ref: '#/components/schemas/TicketType' }
+        '403': { $ref: '#/components/responses/ProblemError' }
+        '404': { $ref: '#/components/responses/ProblemError' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+    delete:
+      operationId: adminDeleteTicketType
+      tags: [Admin Catalog]
+      summary: Delete a ticket type
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/TenantHeader' }
+        - { name: event, in: path, required: true, schema: { type: integer } }
+        - { name: ticketType, in: path, required: true, schema: { type: integer } }
+      responses:
+        '204': { description: Ticket type deleted }
+        '403': { $ref: '#/components/responses/ProblemError' }
+        '404': { $ref: '#/components/responses/ProblemError' }
+
+  /api/v1/admin/events/{event}/price-rules:
+    get:
+      operationId: adminListPriceRules
+      tags: [Admin Catalog]
+      summary: List price rules for an event
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/TenantHeader' }
+        - { name: event, in: path, required: true, schema: { type: integer } }
+      responses:
+        '200':
+          description: Price rules
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { type: array, items: { $ref: '#/components/schemas/PriceRule' } }
+        '404': { $ref: '#/components/responses/ProblemError' }
+    post:
+      operationId: adminCreatePriceRule
+      tags: [Admin Catalog]
+      summary: Create an early-bird or percentage promo price rule
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/TenantHeader' }
+        - { name: event, in: path, required: true, schema: { type: integer } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [type, name]
+              properties:
+                ticket_type_id: { type: [integer, 'null'] }
+                type: { type: string, enum: [early_bird, percentage_promo] }
+                name: { type: string, maxLength: 150 }
+                code: { type: [string, 'null'], maxLength: 64 }
+                override_price_minor: { type: [integer, 'null'], minimum: 0, maximum: 100000000 }
+                discount_percent: { type: [integer, 'null'], minimum: 1, maximum: 100 }
+                starts_at: { type: [string, 'null'], format: date-time }
+                ends_at: { type: [string, 'null'], format: date-time }
+                is_active: { type: boolean }
+      responses:
+        '201':
+          description: Price rule created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { $ref: '#/components/schemas/PriceRule' }
+        '403': { $ref: '#/components/responses/ProblemError' }
+        '404': { $ref: '#/components/responses/ProblemError' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+
+  /api/v1/admin/events/{event}/price-rules/{priceRule}:
+    patch:
+      operationId: adminUpdatePriceRule
+      tags: [Admin Catalog]
+      summary: Update a price rule
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/TenantHeader' }
+        - { name: event, in: path, required: true, schema: { type: integer } }
+        - { name: priceRule, in: path, required: true, schema: { type: integer } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                ticket_type_id: { type: [integer, 'null'] }
+                type: { type: string, enum: [early_bird, percentage_promo] }
+                name: { type: string, maxLength: 150 }
+                code: { type: [string, 'null'], maxLength: 64 }
+                override_price_minor: { type: [integer, 'null'], minimum: 0, maximum: 100000000 }
+                discount_percent: { type: [integer, 'null'], minimum: 1, maximum: 100 }
+                starts_at: { type: [string, 'null'], format: date-time }
+                ends_at: { type: [string, 'null'], format: date-time }
+                is_active: { type: boolean }
+      responses:
+        '200':
+          description: Price rule updated
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { $ref: '#/components/schemas/PriceRule' }
+        '403': { $ref: '#/components/responses/ProblemError' }
+        '404': { $ref: '#/components/responses/ProblemError' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+    delete:
+      operationId: adminDeletePriceRule
+      tags: [Admin Catalog]
+      summary: Delete a price rule
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/TenantHeader' }
+        - { name: event, in: path, required: true, schema: { type: integer } }
+        - { name: priceRule, in: path, required: true, schema: { type: integer } }
+      responses:
+        '204': { description: Price rule deleted }
+        '403': { $ref: '#/components/responses/ProblemError' }
+        '404': { $ref: '#/components/responses/ProblemError' }
+
+  /api/v1/admin/orders:
+    get:
+      operationId: adminListOrders
+      tags: [Admin Orders]
+      summary: List orders with filters and cursor pagination
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/TenantHeader' }
+        - { name: event_id, in: query, schema: { type: integer } }
+        - { name: status, in: query, schema: { type: string, enum: [pending, paid, expired, cancelled, refund_required] } }
+        - { name: customer_email, in: query, schema: { type: string, format: email } }
+        - { name: from, in: query, schema: { type: string, format: date-time } }
+        - { name: to, in: query, schema: { type: string, format: date-time } }
+        - { name: cursor, in: query, schema: { type: string } }
+      responses:
+        '200':
+          description: Cursor-paginated order list
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { type: array, items: { $ref: '#/components/schemas/Order' } }
+        '401': { $ref: '#/components/responses/ProblemError' }
+
+  /api/v1/admin/orders/{order}:
+    get:
+      operationId: adminShowOrder
+      tags: [Admin Orders]
+      summary: Show an order with line-item price snapshots
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/TenantHeader' }
+        - { name: order, in: path, required: true, schema: { type: integer } }
+      responses:
+        '200':
+          description: Order details
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { $ref: '#/components/schemas/Order' }
+        '404': { $ref: '#/components/responses/ProblemError' }
+
+  /api/v1/admin/orders/{order}/cancel:
+    post:
+      operationId: adminCancelOrder
+      tags: [Admin Orders]
+      summary: Cancel a pending order and release held stock
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/TenantHeader' }
+        - { name: order, in: path, required: true, schema: { type: integer } }
+      responses:
+        '200':
+          description: Order cancelled
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { $ref: '#/components/schemas/Order' }
+        '403': { $ref: '#/components/responses/ProblemError' }
+        '404': { $ref: '#/components/responses/ProblemError' }
+        '409': { $ref: '#/components/responses/ProblemError' }
+
+  /api/v1/admin/sales-summary:
+    get:
+      operationId: adminSalesSummary
+      tags: [Admin Orders]
+      summary: Aggregate order totals by status/currency and inventory counts
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/TenantHeader' }
+        - { name: event_id, in: query, schema: { type: integer } }
+      responses:
+        '200':
+          description: Sales summary
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      tenant_id: { type: integer }
+                      event_id: { type: [integer, 'null'] }
+                      orders_by_status: { type: array, items: { type: object } }
+                      inventory: { type: object }
+        '404': { $ref: '#/components/responses/ProblemError' }
+
+  /api/v1/partner/ping:
+    get:
+      operationId: partnerPing
+      tags: [Partner]
+      summary: Verify partner token authentication, tenant binding, and abilities
+      security: [{ BearerAuth: [] }]
+      responses:
+        '200':
+          description: Partner token status
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string }
+                  tenant: { $ref: '#/components/schemas/Tenant' }
+                  abilities: { type: array, items: { type: string } }
+                  rate_limit_per_minute: { type: integer }
+        '401': { $ref: '#/components/responses/ProblemError' }
+        '403': { $ref: '#/components/responses/ProblemError' }
+        '429': { $ref: '#/components/responses/ProblemError' }
+
+  /api/v1/partner/events:
+    get:
+      operationId: partnerListEvents
+      tags: [Partner]
+      summary: List published events for the partner token's tenant
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - { name: cursor, in: query, schema: { type: string } }
+      responses:
+        '200':
+          description: Published events
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { type: array, items: { $ref: '#/components/schemas/Event' } }
+        '403': { $ref: '#/components/responses/ProblemError' }
+        '429': { $ref: '#/components/responses/ProblemError' }
+
+  /api/v1/partner/events/{event}/availability:
+    get:
+      operationId: partnerEventAvailability
+      tags: [Partner]
+      summary: Read live ticket availability and effective prices for a published event
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - { name: event, in: path, required: true, schema: { type: integer } }
+        - { name: promo_code, in: query, schema: { type: string } }
+      responses:
+        '200':
+          description: Event and ticket type availability
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  event: { $ref: '#/components/schemas/Event' }
+                  ticket_types: { type: array, items: { $ref: '#/components/schemas/TicketType' } }
+        '404': { $ref: '#/components/responses/ProblemError' }
+        '429': { $ref: '#/components/responses/ProblemError' }
+
+  /api/v1/partner/orders:
+    post:
+      operationId: partnerCreateOrder
+      tags: [Partner]
+      summary: Place an idempotent order hold (10-minute TTL)
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema: { type: string, minLength: 1, maxLength: 128 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [event_id, customer_email, lines]
+              properties:
+                event_id: { type: integer }
+                customer_email: { type: string, format: email }
+                promo_code: { type: [string, 'null'], maxLength: 64 }
+                lines:
+                  type: array
+                  minItems: 1
+                  maxItems: 50
+                  items:
+                    type: object
+                    required: [ticket_type_id, quantity]
+                    properties:
+                      ticket_type_id: { type: integer }
+                      quantity: { type: integer, minimum: 1, maximum: 100 }
+      responses:
+        '201':
+          description: Order created or replayed
+          headers:
+            Idempotency-Replayed:
+              schema: { type: string, enum: ['true', 'false'] }
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { $ref: '#/components/schemas/Order' }
+        '400': { $ref: '#/components/responses/ProblemError' }
+        '404': { $ref: '#/components/responses/ProblemError' }
+        '409': { $ref: '#/components/responses/ProblemError' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+        '429': { $ref: '#/components/responses/ProblemError' }
+
+  /api/v1/partner/orders/{order}:
+    get:
+      operationId: partnerShowOrder
+      tags: [Partner]
+      summary: Read an order belonging to the partner token's tenant
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - { name: order, in: path, required: true, schema: { type: integer } }
+      responses:
+        '200':
+          description: Order details
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { $ref: '#/components/schemas/Order' }
+        '404': { $ref: '#/components/responses/ProblemError' }
+        '429': { $ref: '#/components/responses/ProblemError' }
+
+  /api/v1/partner/orders/{order}/payments:
+    post:
+      operationId: partnerStartPayment
+      tags: [Partner]
+      summary: Start or resume a payment intent for a non-overdue pending order
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - { name: order, in: path, required: true, schema: { type: integer } }
+      responses:
+        '201':
+          description: Payment intent created or resumed
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { $ref: '#/components/schemas/Payment' }
+        '404': { $ref: '#/components/responses/ProblemError' }
+        '422': { $ref: '#/components/responses/ProblemError' }
+        '429': { $ref: '#/components/responses/ProblemError' }
+
+  /api/v1/webhooks/payments/{provider}:
+    post:
+      operationId: ingestPaymentWebhook
+      tags: [Webhooks]
+      security:
+        - WebhookSignature: []
+          WebhookTimestamp: []
+      summary: Ingest an HMAC-signed payment provider webhook event
+      parameters:
+        - { name: provider, in: path, required: true, schema: { type: string, enum: [fake] } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [event_id, event_type, provider_payment_id, amount_minor, currency]
+              properties:
+                event_id: { type: string }
+                event_type: { type: string, enum: ['payment.succeeded', 'payment.failed'] }
+                provider_payment_id: { type: string }
+                amount_minor: { type: integer, minimum: 0 }
+                currency: { type: string, minLength: 3, maxLength: 3 }
+      responses:
+        '202':
+          description: Accepted or duplicate webhook event
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, enum: [accepted, duplicate] }
+                  webhook_event_id: { type: [integer, 'null'] }
+        '400': { $ref: '#/components/responses/ProblemError' }
+        '401': { $ref: '#/components/responses/ProblemError' }
+
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+    WebhookSignature:
+      type: apiKey
+      in: header
+      name: X-Webhook-Signature
+      description: Hex-encoded HMAC-SHA256 over "{timestamp}.{raw_body}".
+    WebhookTimestamp:
+      type: apiKey
+      in: header
+      name: X-Webhook-Timestamp
+      description: Unix timestamp in seconds (5-minute replay tolerance).
+
+  parameters:
+    TenantHeader:
+      name: X-Tenant-Id
+      in: header
+      required: true
+      description: Target tenant ID for admin API requests
+      schema:
+        type: integer
+        minimum: 1
+
+  responses:
+    ProblemError:
+      description: RFC 9457 Problem Details error
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/ProblemDetails' }
+    ValidationError:
+      description: RFC 9457 Validation error
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/ProblemDetails' }
+
+  schemas:
+    ProblemDetails:
+      type: object
+      required: [type, title, status]
+      properties:
+        type: { type: string }
+        title: { type: string }
+        status: { type: integer }
+        detail: { type: string }
+        errors:
+          type: object
+          additionalProperties:
+            type: array
+            items: { type: string }
+    User:
+      type: object
+      properties:
+        id: { type: integer }
+        name: { type: string }
+        email: { type: string, format: email }
+    Tenant:
+      type: object
+      properties:
+        id: { type: integer }
+        name: { type: string }
+        slug: { type: string }
+        default_currency: { type: string }
+    Event:
+      type: object
+      properties:
+        id: { type: integer }
+        tenant_id: { type: integer }
+        title: { type: string }
+        slug: { type: string }
+        status: { type: string, enum: [draft, published, cancelled] }
+        timezone: { type: string }
+        currency: { type: string }
+        starts_at: { type: string, format: date-time }
+        ends_at: { type: string, format: date-time }
+    TicketType:
+      type: object
+      properties:
+        id: { type: integer }
+        event_id: { type: integer }
+        name: { type: string }
+        base_price_minor: { type: integer }
+        currency: { type: string }
+        capacity: { type: integer }
+        held_quantity: { type: integer }
+        sold_quantity: { type: integer }
+        available_quantity: { type: integer }
+        sales_starts_at: { type: [string, 'null'], format: date-time }
+        sales_ends_at: { type: [string, 'null'], format: date-time }
+    PriceRule:
+      type: object
+      properties:
+        id: { type: integer }
+        event_id: { type: integer }
+        ticket_type_id: { type: [integer, 'null'] }
+        type: { type: string, enum: [early_bird, percentage_promo] }
+        name: { type: string }
+        code: { type: [string, 'null'] }
+        override_price_minor: { type: [integer, 'null'] }
+        discount_percent: { type: [integer, 'null'] }
+        starts_at: { type: [string, 'null'], format: date-time }
+        ends_at: { type: [string, 'null'], format: date-time }
+        is_active: { type: boolean }
+    Order:
+      type: object
+      properties:
+        id: { type: integer }
+        tenant_id: { type: integer }
+        event_id: { type: integer }
+        order_number: { type: string }
+        status: { type: string, enum: [pending, paid, expired, cancelled, refund_required] }
+        customer_email: { type: string, format: email }
+        promo_code: { type: [string, 'null'] }
+        currency: { type: string }
+        subtotal_minor: { type: integer }
+        discount_minor: { type: integer }
+        total_minor: { type: integer }
+        expires_at: { type: [string, 'null'], format: date-time }
+        paid_at: { type: [string, 'null'], format: date-time }
+        expired_at: { type: [string, 'null'], format: date-time }
+        cancelled_at: { type: [string, 'null'], format: date-time }
+        items:
+          type: array
+          items: { type: object }
+    Payment:
+      type: object
+      properties:
+        id: { type: integer }
+        order_id: { type: integer }
+        provider: { type: string }
+        provider_payment_id: { type: [string, 'null'] }
+        status: { type: string, enum: [pending, succeeded, failed, refund_required, review_required] }
+        amount_minor: { type: integer }
+        currency: { type: string }
+        checkout_url: { type: [string, 'null'] }
+        paid_at: { type: [string, 'null'], format: date-time }

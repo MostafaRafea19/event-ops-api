@@ -13,7 +13,7 @@ interface PaymentGateway
 {
     public function provider(): string;
 
-    public function createPaymentIntent(Order $order): PaymentIntentResult;
+    public function createPaymentIntent(Order $order, string $idempotencyKey): PaymentIntentResult;
 
     public function verifyWebhookSignature(
         string $rawBody,

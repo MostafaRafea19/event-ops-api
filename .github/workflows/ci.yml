@@ -107,6 +107,16 @@ jobs:
           PAYMENT_WEBHOOK_SECRET: whsec_test_secret
         run: vendor/bin/pest
 
+  openapi-lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Lint OpenAPI 3.1 spec
+        run: npx --yes @redocly/cli@latest lint docs/openapi.yaml
+
   docker-build:
     runs-on: ubuntu-latest
     steps:
