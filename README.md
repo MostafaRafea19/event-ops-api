@@ -1,14 +1,14 @@
 # event-ops-api
 
-A multi-tenant Laravel 13 / PHP 8.4 API for event organizers to manage events, general-admission ticket inventory, pricing rules, orders, and payments. Runs on MySQL 8.4 by default and passes the full test suite—including real-process concurrency tests—on both MySQL 8.4 and PostgreSQL 17.
+A multi-tenant Laravel 13 / PHP 8.4 API for event organizers to manage events, general-admission ticket inventory, pricing rules, orders, and payments, paired with a standalone Laravel notifications consumer over RabbitMQ. Runs on MySQL 8.4 by default and passes the full API test suite—including real-process concurrency tests—on both MySQL 8.4 and PostgreSQL 17.
 
 ## Quick Start
 
 ```bash
 git clone https://github.com/MostafaRafea19/event-ops-api.git && cd event-ops-api
 make setup      # builds containers, installs dependencies, migrates, seeds two demo tenants
-make test       # runs Pest (Unit, Feature, Concurrency) on both MySQL 8.4 and PostgreSQL 17
-make lint       # runs Pint (strict_types) and Larastan (level 8)
+make test       # runs Pest on MySQL 8.4, PostgreSQL 17, and services/notifications (with RabbitMQ)
+make lint       # runs Pint (strict_types) and Larastan (level 8) on both services
 ```
 
 The API is served at `http://localhost:8088` (override with `APP_PORT`). Seeded demo accounts: `owner@acme.test`, `viewer@acme.test`, and `admin@horizon.test` (password: `password`).
@@ -17,62 +17,56 @@ The API is served at `http://localhost:8088` (override with `APP_PORT`). Seeded 
 
 This is an independent sample that I built for demonstration. It covers a similar problem area to WbkPro, a multi-tenant Laravel admin API I helped deliver at Webook for managing events, inventory, pricing and orders. The design and code here are new: it contains no Webook code, data or internal details, and it does not describe how WbkPro is implemented.
 
-## Order, Hold, Payment, Expiry & Refund Flow
+## Order, Payment & Notification Flow
 
 ```mermaid
-stateDiagram-v2
-    [*] --> pending : PlaceOrderHold (10m hold, held += qty)
-    [*] --> paid : PlaceOrderHold (zero-total order, sold += qty)
-
-    pending --> paid : payment.succeeded (held -= qty, sold += qty)
-    pending --> expired : orders:expire-holds (held -= qty)
-    pending --> cancelled : Admin cancel (held -= qty)
-
-    expired --> paid : Late payment.succeeded & stock left (sold += qty)
-    expired --> refund_required : Late payment.succeeded & no stock left
-    cancelled --> refund_required : Late payment.succeeded after cancel
-
-    paid --> [*]
-    refund_required --> [*]
+flowchart LR
+    P["Partner API<br/>POST /orders"] -->|10m hold, FOR UPDATE| DB[("API DB<br/>orders + ticket_types")]
+    W["Payment Webhook<br/>HMAC verified"] -->|settle in 1 tx| DB
+    DB -->|same tx: order.paid| OB[("outbox_messages")]
+    OB -->|FOR UPDATE SKIP LOCKED| R["Outbox Relay"]
+    R -->|persistent + confirms| MQ[["RabbitMQ<br/>event_ops.events"]]
+    MQ -->|manual ACK after commit| N["services/notifications"]
+    N --> NDB[("Notifications DB<br/>processed_messages + notifications")]
+    MQ -.->|3 retries w/ TTL| DLQ[["Dead-Letter Queue"]]
 ```
+
+Order states: `pending -> paid | expired | cancelled`; `expired -> paid | refund_required`; `cancelled -> refund_required`.
 
 ## Where to Look First
 
-1. [PlaceOrderHold.php](app/Modules/Ordering/Actions/PlaceOrderHold.php) — single-transaction hold with shared event lock, ascending-ID `FOR UPDATE` locks, half-open sales windows, and price snapshots.
+1. [PlaceOrderHold.php](app/Modules/Ordering/Actions/PlaceOrderHold.php) — single-transaction hold with shared event lock, ascending-ID `FOR UPDATE` locks, half-open sales windows, price snapshots, and zero-total outbox writes.
 2. [PlaceIdempotentOrder.php](app/Modules/Ordering/Actions/PlaceIdempotentOrder.php) — transactional idempotency key claim scoped to `(tenant_id, token_id, idempotency_key)` with SHA-256 payload hashing and concurrent-request replay.
-3. [ProcessWebhookEvent.php](app/Modules/Payments/Actions/ProcessWebhookEvent.php) — HMAC-verified webhook settlement with strict lock ordering (`webhook_events` → `payments` → `orders` → `ticket_types` by ID), late-payment stock re-claim, and refund/review flagging.
-4. [PricingCalculator.php](app/Modules/Catalog/Pricing/PricingCalculator.php) — strategy pipeline (`BasePrice` → `EarlyBird` → `PercentagePromo`) using integer minor units and float-free half-up rounding (`Money::percentageHalfUp`).
-5. [PlaceOrderHoldConcurrencyTest.php](tests/Concurrency/PlaceOrderHoldConcurrencyTest.php) — real parallel PHP processes on committed data that test last-ticket contention and opposite-order multi-line holds on MySQL 8.4 and PostgreSQL 17.
+3. [ProcessWebhookEvent.php](app/Modules/Payments/Actions/ProcessWebhookEvent.php) — HMAC-verified webhook settlement with strict lock ordering (`webhook_events` → `payments` → `orders` → `ticket_types` by ID), late-payment stock re-claim, refund/review flagging, and transactional `order.paid` outbox writes.
+4. [RelayOutboxBatch.php](app/Modules/Integration/Actions/RelayOutboxBatch.php) — `FOR UPDATE SKIP LOCKED` lease claiming in a short transaction, publishing outside any DB lock with RabbitMQ publisher confirms.
+5. [RabbitMqConsumer.php](services/notifications/app/Messaging/RabbitMqConsumer.php) & [ProcessOrderPaidMessage.php](services/notifications/app/Actions/ProcessOrderPaidMessage.php) — standalone consumer with JSON Schema validation, atomic deduplication, manual ACK after commit, 3 delayed retries, DLQ routing, and masked email logging.
 
 ## Key Decisions
 
-- **Modular monolith** (`app/Modules/{Tenancy,Catalog,Ordering,Payments}`): thin controllers → Form Requests → action classes → Eloquent, with RFC 9457 `application/problem+json` errors and `Model::shouldBeStrict()` to catch N+1 queries.
-- **Single-database multi-tenancy**: every tenant-owned table carries `tenant_id`, enforced in SQL by composite foreign keys (`(event_id, tenant_id)`, `(ticket_type_id, event_id)`, `(order_id, tenant_id)`), and cross-tenant lookups return `404`.
+- **Modular monolith + one service** ([ADR 001](docs/adr/001-modular-monolith-plus-one-service.md)): core domains live in `app/Modules/{Tenancy,Catalog,Ordering,Payments,Integration}`; `services/notifications` has its own `composer.json`, `Dockerfile`, database, and tests, sharing only [order.paid.v1.schema.json](docs/events/order.paid.v1.schema.json).
 - **Pessimistic locking + DB `CHECK` constraints** ([ADR 002](docs/adr/002-pessimistic-locking.md)): all flows lock in the same order (`orders` before `ticket_types` by ascending `id`), backed by named SQL `CHECK` constraints (`held_quantity + sold_quantity <= capacity`, non-negative balances, valid windows).
+- **Transactional outbox** ([ADR 003](docs/adr/003-transactional-outbox.md)): `order.paid` is written in the same transaction as the paid transition; the relay claims with `FOR UPDATE SKIP LOCKED` and leases, publishes outside any lock with confirms, and relies on consumer deduplication for at-least-once delivery.
 - **Transactional idempotency** ([ADR 004](docs/adr/004-idempotency.md)): `POST /api/v1/partner/orders` claims `idempotency_keys(tenant_id, token_id, idempotency_key)` in the same transaction as the hold; `StartPayment` uses `payment:{id}` as the gateway idempotency key outside any DB lock.
-- **Fail-closed token separation**: Sanctum tokens carry an explicit `token_type` (`admin` vs `partner`); partner tokens are tenant-bound with abilities and independent per-token rate limits.
-- **Webhook safety**: HMAC-SHA256 over `timestamp.raw_body` with `hash_equals` and a 5-minute tolerance; tenant/order are resolved only from our own `payments` row; persist-then-dispatch with a 5-minute grace recovery command (`payments:recover-webhooks`).
+- **Single-database multi-tenancy** ([ADR 005](docs/adr/005-single-database-multi-tenancy.md)): `tenant_id` on every tenant-owned table, enforced in SQL by composite foreign keys; cross-tenant lookups return `404`.
 - **API contract & indexes**: [OpenAPI 3.1 spec](docs/openapi.yaml) (linted in CI and checked against registered routes in Pest) and [index rationale](docs/indexes.md).
 
 ## Testing
 
-- **Unit**: integer money rounding, half-open timezone pricing boundaries, `OrderStatus` transition matrix, `TenantRole` capabilities.
-- **Feature**: auth, fail-closed tokens, cross-tenant `404` isolation, direct-SQL `CHECK` and composite FK constraint tests (asserting exact constraint names on both engines), idempotency, expiry, cancel, and every webhook outcome.
-- **Concurrency** (`tests/Concurrency/`): spawns real parallel PHP processes against committed data (not wrapped in `RefreshDatabase`), pre-connects to the DB, synchronizes on a shared `start_at` barrier, and verifies:
-  - 5 processes competing for the last ticket → exactly 1 wins.
-  - 15 rounds of opposite-order `(A, B)` vs `(B, A)` holds → both orders succeed in every round.
-  - Parallel expiry workers, expiry vs cancel, 5 simultaneous same-key requests (both succeeding and failing), 5 simultaneous identical webhooks, and payment vs expiry races.
-- Every test run prints `DB::getDriverName()` and `SELECT version()` and asserts against `EXPECTED_DB_DRIVER` on both MySQL 8.4 and PostgreSQL 17 in CI.
+- **Unit**: integer money rounding, half-open timezone pricing boundaries, `OrderStatus` transition matrix, `TenantRole` capabilities, email masking, and JSON Schema validation.
+- **Feature**: auth, fail-closed tokens, cross-tenant `404` isolation, direct-SQL `CHECK` and composite FK constraint tests (asserting exact constraint names on both engines), idempotency, expiry, cancel, webhook outcomes, and outbox writes/rollbacks.
+- **Concurrency** (`tests/Concurrency/`): spawns real parallel PHP processes against committed data (not wrapped in `RefreshDatabase`), pre-connects to the DB, synchronizes on a shared `start_at` barrier, and tests last-ticket contention, 15 rounds of opposite-order `(A, B)` vs `(B, A)` holds, parallel expiry/cancel, 5 simultaneous same-key requests, 5 simultaneous identical webhooks, payment vs expiry races, and parallel outbox relay claiming.
+- **Integration (real RabbitMQ)**: outbox crash-after-publish resend with publisher confirms, consumer end-to-end delivery + duplicate skip, direct DLQ for invalid payloads, and 3 delayed retries before dead-lettering on transient failures.
+- Every API test run prints `DB::getDriverName()` and `SELECT version()` and asserts against `EXPECTED_DB_DRIVER` on both MySQL 8.4 and PostgreSQL 17 in CI.
 
 ## Known Limits
 
 - General admission only (quantities per ticket type, no seat maps).
 - Single-currency per event (locked once ticket types exist; no multi-currency FX conversion).
 - Payment integration ships with `FakeGateway` only; refunds and review-flagged payments are recorded as states for operational follow-up rather than auto-refunded.
+- Notifications are logged with masked emails rather than sent via an external SMTP/email provider.
 
 ## In Progress
 
-- Transactional outbox + RabbitMQ + standalone `services/notifications` consumer (and remaining ADRs)
 - React + TypeScript + Vite admin inventory/pricing page
 - AWS Terraform outline (`infra/terraform/`)
 

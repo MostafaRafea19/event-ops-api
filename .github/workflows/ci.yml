@@ -26,6 +26,28 @@ jobs:
       - name: Larastan (level 8)
         run: vendor/bin/phpstan analyse --memory-limit=512M
 
+  notifications-lint:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: services/notifications
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          extensions: pdo_mysql, pdo_pgsql, bcmath, sockets
+          coverage: none
+      - uses: actions/cache@v4
+        with:
+          path: services/notifications/vendor
+          key: notifications-composer-${{ hashFiles('services/notifications/composer.lock') }}
+      - run: composer install --no-interaction --prefer-dist
+      - name: Pint (notifications)
+        run: vendor/bin/pint --test
+      - name: Larastan level 8 (notifications)
+        run: vendor/bin/phpstan analyse --memory-limit=512M
+
   test:
     runs-on: ubuntu-latest
     strategy:
@@ -69,6 +91,15 @@ jobs:
           --health-interval=5s
           --health-timeout=3s
           --health-retries=10
+      rabbitmq:
+        image: rabbitmq:4.0-management-alpine
+        ports:
+          - 5672:5672
+        options: >-
+          --health-cmd="rabbitmq-diagnostics -q ping"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=20
     steps:
       - uses: actions/checkout@v4
       - uses: shivammathur/setup-php@v2
@@ -91,6 +122,7 @@ jobs:
           DB_USERNAME: event_ops
           DB_PASSWORD: secret
           REDIS_HOST: 127.0.0.1
+          RABBITMQ_HOST: 127.0.0.1
           EXPECTED_DB_DRIVER: ${{ matrix.db }}
         run: >-
           php artisan tinker --execute='echo "Active DB driver: " . DB::getDriverName() . " (" . DB::selectOne("SELECT version() AS v")->v . ")\n";'
@@ -103,8 +135,62 @@ jobs:
           DB_USERNAME: event_ops
           DB_PASSWORD: secret
           REDIS_HOST: 127.0.0.1
+          RABBITMQ_HOST: 127.0.0.1
           EXPECTED_DB_DRIVER: ${{ matrix.db }}
           PAYMENT_WEBHOOK_SECRET: whsec_test_secret
+        run: vendor/bin/pest
+
+  notifications-test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: services/notifications
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_DATABASE: notifications_test
+          MYSQL_USER: notifications
+          MYSQL_PASSWORD: secret
+          MYSQL_ROOT_PASSWORD: root
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h localhost -uroot -proot"
+          --health-interval=5s
+          --health-timeout=3s
+          --health-retries=20
+      rabbitmq:
+        image: rabbitmq:4.0-management-alpine
+        ports:
+          - 5672:5672
+        options: >-
+          --health-cmd="rabbitmq-diagnostics -q ping"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          extensions: pdo_mysql, bcmath, sockets, pcntl
+          coverage: none
+      - uses: actions/cache@v4
+        with:
+          path: services/notifications/vendor
+          key: notifications-composer-${{ hashFiles('services/notifications/composer.lock') }}
+      - run: composer install --no-interaction --prefer-dist
+      - run: cp .env.example .env
+      - name: Run Notifications Pest suite (with real RabbitMQ)
+        env:
+          DB_CONNECTION: mysql
+          DB_HOST: 127.0.0.1
+          DB_PORT: 3306
+          DB_DATABASE: notifications_test
+          DB_USERNAME: notifications
+          DB_PASSWORD: secret
+          RABBITMQ_HOST: 127.0.0.1
         run: vendor/bin/pest
 
   openapi-lint:
@@ -123,3 +209,5 @@ jobs:
       - uses: actions/checkout@v4
       - name: Build API image
         run: docker build --target base -t event-ops-api:ci .
+      - name: Build Notifications service image
+        run: docker build --target base -t event-ops-notifications:ci ./services/notifications
