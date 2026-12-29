@@ -68,6 +68,8 @@ Order states: `pending -> paid | expired | cancelled`; `expired -> paid | refund
 - General admission only (quantities per ticket type, no seat maps).
 - Single-currency per event (locked once ticket types exist; no multi-currency FX conversion).
 - Payment integration ships with `FakeGateway` only; refunds and review-flagged payments are recorded as states for operational follow-up rather than auto-refunded.
+- Partner tokens in the same tenant can see each other's orders. Separating them needs a partner identity that survives token rotation.
+- Published outbox rows are not pruned yet.
 - Notifications are logged with masked emails rather than sent via an external SMTP/email provider.
 - `infra/terraform/` is validated in CI (`fmt` and `validate`) and not deployed to a live AWS account.
 
@@ -76,6 +78,7 @@ Order states: `pending -> paid | expired | cancelled`; `expired -> paid | refund
 - Remote Terraform state backend (S3 + DynamoDB locking) and environment-specific workspaces/tfvars.
 - Provisioning least-privilege non-master MySQL users (`event_ops` and `notifications`) and the separate `notifications` schema, plus populating Secrets Manager values out-of-band.
 - An ACM TLS certificate, Route 53 DNS record pointing to the ALB, and an ECS migration task run before rolling out new images.
+- Trusted proxy configuration (`trustProxies`) so rate limits use the client's IP rather than the load balancer's.
 - Amazon MQ Multi-AZ (`ACTIVE_STANDBY_MULTI_AZ`) with RabbitMQ quorum queues, ElastiCache auth token, and CloudWatch alarms/dashboards.
 - Serving the built `frontend/` bundle behind the same domain (CloudFront/ALB path routing) or configuring strict origin-locked CORS/cookie auth.
 

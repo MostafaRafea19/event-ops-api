@@ -24,7 +24,7 @@ final class EventController
 {
     public function index(Request $request, TenantContext $context): AnonymousResourceCollection
     {
-        $query = $context->tenant()->events()->orderBy('starts_at');
+        $query = $context->tenant()->events()->orderBy('starts_at')->orderBy('id');
 
         $status = $request->query('status');
         if (is_string($status) && EventStatus::tryFrom($status) !== null) {
