@@ -26,9 +26,9 @@ final readonly class FakeGateway implements PaymentGateway
         return self::PROVIDER;
     }
 
-    public function createPaymentIntent(Order $order): PaymentIntentResult
+    public function createPaymentIntent(Order $order, string $idempotencyKey): PaymentIntentResult
     {
-        $providerPaymentId = 'fake_pay_'.bin2hex(random_bytes(12));
+        $providerPaymentId = 'fake_pay_'.substr(hash('sha256', $idempotencyKey), 0, 24);
         $checkoutUrl = "https://fake-pay.local/checkout/{$providerPaymentId}";
 
         return new PaymentIntentResult(
@@ -38,6 +38,7 @@ final readonly class FakeGateway implements PaymentGateway
             rawPayload: [
                 'provider' => self::PROVIDER,
                 'provider_payment_id' => $providerPaymentId,
+                'idempotency_key' => $idempotencyKey,
                 'order_number' => $order->order_number,
                 'amount_minor' => $order->total_minor,
                 'currency' => $order->currency,

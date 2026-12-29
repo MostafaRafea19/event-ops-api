@@ -12,7 +12,6 @@ use App\Modules\Payments\Exceptions\PaymentNotAllowedException;
 use App\Modules\Payments\Models\Payment;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
-use Throwable;
 
 final readonly class StartPayment
 {
@@ -56,7 +55,7 @@ final readonly class StartPayment
                 return [
                     'order' => $order,
                     'payment' => $existing,
-                    'needs_gateway' => false,
+                    'needs_gateway' => $existing->provider_payment_id === null,
                 ];
             }
 
@@ -85,21 +84,25 @@ final readonly class StartPayment
             return $payment;
         }
 
-        // Call external gateway outside any database transaction or row lock.
-        try {
-            $intent = $this->gateway->createPaymentIntent($prepared['order']);
-        } catch (Throwable $e) {
-            $payment->status = PaymentStatus::Failed;
-            $payment->save();
+        // Call external gateway outside any DB transaction/lock using our payment ID as idempotency key.
+        // If this call fails or times out, the pending row stays reusable so retries never create a second provider payment.
+        $intent = $this->gateway->createPaymentIntent($prepared['order'], "payment:{$payment->id}");
 
-            throw $e;
-        }
+        return DB::transaction(static function () use ($payment, $intent): Payment {
+            /** @var Payment $locked */
+            $locked = Payment::query()
+                ->whereKey($payment->id)
+                ->lockForUpdate()
+                ->firstOrFail();
 
-        $payment->provider_payment_id = $intent->providerPaymentId;
-        $payment->checkout_url = $intent->checkoutUrl;
-        $payment->raw_payload = $intent->rawPayload;
-        $payment->save();
+            if ($locked->provider_payment_id === null) {
+                $locked->provider_payment_id = $intent->providerPaymentId;
+                $locked->checkout_url = $intent->checkoutUrl;
+                $locked->raw_payload = $intent->rawPayload;
+                $locked->save();
+            }
 
-        return $payment;
+            return $locked;
+        });
     }
 }
