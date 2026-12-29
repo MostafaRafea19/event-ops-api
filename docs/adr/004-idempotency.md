@@ -31,9 +31,9 @@ Require an `Idempotency-Key` header on `POST /api/v1/partner/orders`, backed by 
 ## Trade-offs
 
 - **Pros**:
-  - Atomic: impossible to have an orphaned `in_progress` key after a crash or a failed order.
+  - Atomic: if the worker crashes or `PlaceOrderHold` throws, the transaction rolls back the `idempotency_keys` insert so no orphaned `in_progress` row is left behind.
   - Zero external coordination (no Redis distributed lock that can expire mid-transaction).
-  - Proven with 5 simultaneous processes (both succeeding and failing stock cases) on MySQL 8.4 and PostgreSQL 17.
+  - Tested with 5 simultaneous processes (both succeeding and insufficient-stock cases) on MySQL 8.4 and PostgreSQL 17.
 - **Cons**:
   - Concurrent duplicate requests hold a DB connection waiting on the unique-index lock for the duration of the first order transaction (acceptable because `PlaceOrderHold` does no external I/O).
   - Storing the serialized JSON response in `idempotency_keys` increases write size slightly and requires daily pruning.

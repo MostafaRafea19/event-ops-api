@@ -5,7 +5,7 @@ A multi-tenant Laravel 13 / PHP 8.4 API for event organizers to manage events, g
 ## Quick Start
 
 ```bash
-git clone git@github.com:MostafaRafea19/event-ops-api.git && cd event-ops-api
+git clone https://github.com/MostafaRafea19/event-ops-api.git && cd event-ops-api
 make setup      # builds containers, installs dependencies, migrates, seeds two demo tenants
 make test       # runs Pest (Unit, Feature, Concurrency) on both MySQL 8.4 and PostgreSQL 17
 make lint       # runs Pint (strict_types) and Larastan (level 8)
@@ -42,7 +42,7 @@ stateDiagram-v2
 2. [PlaceIdempotentOrder.php](app/Modules/Ordering/Actions/PlaceIdempotentOrder.php) — transactional idempotency key claim scoped to `(tenant_id, token_id, idempotency_key)` with SHA-256 payload hashing and concurrent-request replay.
 3. [ProcessWebhookEvent.php](app/Modules/Payments/Actions/ProcessWebhookEvent.php) — HMAC-verified webhook settlement with strict lock ordering (`webhook_events` → `payments` → `orders` → `ticket_types` by ID), late-payment stock re-claim, and refund/review flagging.
 4. [PricingCalculator.php](app/Modules/Catalog/Pricing/PricingCalculator.php) — strategy pipeline (`BasePrice` → `EarlyBird` → `PercentagePromo`) using integer minor units and float-free half-up rounding (`Money::percentageHalfUp`).
-5. [PlaceOrderHoldConcurrencyTest.php](tests/Concurrency/PlaceOrderHoldConcurrencyTest.php) — real parallel PHP processes on committed data proving zero overselling and deadlock-free opposite-order locking on MySQL 8.4 and PostgreSQL 17.
+5. [PlaceOrderHoldConcurrencyTest.php](tests/Concurrency/PlaceOrderHoldConcurrencyTest.php) — real parallel PHP processes on committed data that test last-ticket contention and opposite-order multi-line holds on MySQL 8.4 and PostgreSQL 17.
 
 ## Key Decisions
 
@@ -60,7 +60,7 @@ stateDiagram-v2
 - **Feature**: auth, fail-closed tokens, cross-tenant `404` isolation, direct-SQL `CHECK` and composite FK constraint tests (asserting exact constraint names on both engines), idempotency, expiry, cancel, and every webhook outcome.
 - **Concurrency** (`tests/Concurrency/`): spawns real parallel PHP processes against committed data (not wrapped in `RefreshDatabase`), pre-connects to the DB, synchronizes on a shared `start_at` barrier, and verifies:
   - 5 processes competing for the last ticket → exactly 1 wins.
-  - 15 rounds of opposite-order `(A, B)` vs `(B, A)` holds → zero deadlocks.
+  - 15 rounds of opposite-order `(A, B)` vs `(B, A)` holds → both orders succeed in every round.
   - Parallel expiry workers, expiry vs cancel, 5 simultaneous same-key requests (both succeeding and failing), 5 simultaneous identical webhooks, and payment vs expiry races.
 - Every test run prints `DB::getDriverName()` and `SELECT version()` and asserts against `EXPECTED_DB_DRIVER` on both MySQL 8.4 and PostgreSQL 17 in CI.
 
