@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use App\Modules\Catalog\Models\Event;
 use App\Modules\Catalog\Models\TicketType;
+use App\Modules\Integration\Models\OutboxMessage;
 use App\Modules\Ordering\Actions\PlaceOrderHold;
 use App\Modules\Ordering\DTOs\OrderLineInput;
 use App\Modules\Ordering\DTOs\PlaceOrderHoldInput;
@@ -34,6 +35,7 @@ afterEach(function (): void {
     }
 
     foreach ($this->createdTenantIds as $tenantId) {
+        OutboxMessage::query()->where('tenant_id', $tenantId)->delete();
         Payment::query()->where('tenant_id', $tenantId)->delete();
         OrderItem::query()->where('tenant_id', $tenantId)->delete();
         Order::query()->where('tenant_id', $tenantId)->delete();

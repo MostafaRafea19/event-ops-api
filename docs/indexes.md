@@ -19,3 +19,6 @@ This document explains why each composite or secondary index exists and which qu
 | `payments` | `UNIQUE(provider, provider_payment_id)` | Prevents duplicate payment records for the same provider reference and serves webhook settlement lookup (`WHERE provider = ? AND provider_payment_id = ? FOR UPDATE`). |
 | `webhook_events` | `UNIQUE(provider, event_id)` | Enforces idempotent webhook ingestion. |
 | `webhook_events` | `INDEX(status, received_at)` | Supports `payments:recover-webhooks` (`WHERE status = 'received' AND received_at <= ? ORDER BY id`). |
+| `outbox_messages` | `UNIQUE(message_id)` | Ensures each outbox event carries a unique UUID for downstream consumer deduplication. |
+| `outbox_messages` | `INDEX(status, leased_until, id)` | Supports `RelayOutboxBatch::claimBatch()` (`WHERE status = 'pending' AND (leased_until IS NULL OR leased_until <= ?) ORDER BY id LIMIT ? FOR UPDATE SKIP LOCKED`). |
+| `outbox_messages` | `INDEX(tenant_id, event_type, created_at)` | Supports operational inspection of outbox backlog by tenant and event type. |

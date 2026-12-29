@@ -1,0 +1,91 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://event-ops-api.local/schemas/order.paid.v1.schema.json",
+  "title": "order.paid v1",
+  "description": "Emitted when an order transitions to paid (normal payment, late payment with stock re-claim, or zero-total checkout).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "message_id",
+    "event_type",
+    "schema_version",
+    "occurred_at",
+    "tenant_id",
+    "data"
+  ],
+  "properties": {
+    "message_id": {
+      "type": "string",
+      "format": "uuid",
+      "minLength": 36,
+      "maxLength": 36
+    },
+    "event_type": {
+      "type": "string",
+      "const": "order.paid"
+    },
+    "schema_version": {
+      "type": "integer",
+      "const": 1
+    },
+    "occurred_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "tenant_id": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "data": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "order_id",
+        "order_number",
+        "event_id",
+        "customer_email",
+        "currency",
+        "total_minor",
+        "paid_at",
+        "item_count"
+      ],
+      "properties": {
+        "order_id": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "order_number": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "event_id": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "customer_email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 255
+        },
+        "currency": {
+          "type": "string",
+          "pattern": "^[A-Z]{3}$"
+        },
+        "total_minor": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "paid_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "item_count": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    }
+  }
+}

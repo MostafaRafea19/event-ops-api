@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Payments\Actions;
 
 use App\Modules\Catalog\Models\TicketType;
+use App\Modules\Integration\Actions\OutboxWriter;
 use App\Modules\Ordering\Enums\OrderStatus;
 use App\Modules\Ordering\Models\Order;
 use App\Modules\Ordering\Models\OrderItem;
@@ -24,6 +25,7 @@ final readonly class ProcessWebhookEvent
 {
     public function __construct(
         private PaymentGateway $gateway,
+        private OutboxWriter $outboxWriter,
     ) {}
 
     public function handle(int $webhookEventId, ?CarbonImmutable $now = null): void
@@ -127,6 +129,8 @@ final readonly class ProcessWebhookEvent
         $payment->status = PaymentStatus::Succeeded;
         $payment->paid_at = Carbon::instance($processedAt);
         $payment->save();
+
+        $this->outboxWriter->recordOrderPaid($order, $processedAt);
     }
 
     private function settleExpiredOrder(Payment $payment, Order $order, CarbonImmutable $processedAt): void
@@ -160,6 +164,8 @@ final readonly class ProcessWebhookEvent
             $payment->status = PaymentStatus::Succeeded;
             $payment->paid_at = Carbon::instance($processedAt);
             $payment->save();
+
+            $this->outboxWriter->recordOrderPaid($order, $processedAt);
 
             return;
         }

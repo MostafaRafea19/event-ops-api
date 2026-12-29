@@ -7,6 +7,8 @@ namespace App\Providers;
 use App\Http\Responses\ProblemDetails;
 use App\Models\User;
 use App\Modules\Catalog\Pricing\PricingCalculator;
+use App\Modules\Integration\Contracts\MessagePublisher;
+use App\Modules\Integration\Publishers\RabbitMqPublisher;
 use App\Modules\Payments\Contracts\PaymentGateway;
 use App\Modules\Payments\Gateways\FakeGateway;
 use App\Modules\Tenancy\Models\PersonalAccessToken;
@@ -33,6 +35,25 @@ final class AppServiceProvider extends ServiceProvider
             $tolerance = (int) config('payments.webhook_tolerance_seconds', 300);
 
             return new FakeGateway($secret, $tolerance);
+        });
+        $this->app->singleton(MessagePublisher::class, static function (): MessagePublisher {
+            $host = config('outbox.rabbitmq.host', 'rabbitmq');
+            $port = config('outbox.rabbitmq.port', 5672);
+            $user = config('outbox.rabbitmq.user', 'guest');
+            $password = config('outbox.rabbitmq.password', 'guest');
+            $vhost = config('outbox.rabbitmq.vhost', '/');
+            $exchange = config('outbox.rabbitmq.exchange', 'event_ops.events');
+            $timeout = config('outbox.rabbitmq.confirm_timeout_seconds', 5.0);
+
+            return new RabbitMqPublisher(
+                host: is_string($host) ? $host : 'rabbitmq',
+                port: is_numeric($port) ? (int) $port : 5672,
+                user: is_string($user) ? $user : 'guest',
+                password: is_string($password) ? $password : 'guest',
+                vhost: is_string($vhost) ? $vhost : '/',
+                exchange: is_string($exchange) ? $exchange : 'event_ops.events',
+                confirmTimeoutSeconds: is_numeric($timeout) ? (float) $timeout : 5.0,
+            );
         });
     }
 
