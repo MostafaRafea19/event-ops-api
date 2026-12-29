@@ -126,8 +126,8 @@ resource "aws_security_group" "alb" {
 
   egress {
     description     = "Forward traffic to API ECS tasks only"
-    from_port       = 80
-    to_port         = 80
+    from_port       = 8080
+    to_port         = 8080
     protocol        = "tcp"
     security_groups = [aws_security_group.api.id]
   }
@@ -142,8 +142,8 @@ resource "aws_security_group" "api" {
 resource "aws_vpc_security_group_ingress_rule" "api_from_alb" {
   security_group_id            = aws_security_group.api.id
   referenced_security_group_id = aws_security_group.alb.id
-  from_port                    = 80
-  to_port                      = 80
+  from_port                    = 8080
+  to_port                      = 8080
   ip_protocol                  = "tcp"
 }
 

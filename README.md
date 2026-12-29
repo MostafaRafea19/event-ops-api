@@ -71,6 +71,14 @@ Order states: `pending -> paid | expired | cancelled`; `expired -> paid | refund
 - Notifications are logged with masked emails rather than sent via an external SMTP/email provider.
 - `infra/terraform/` is validated in CI (`fmt` and `validate`) and not deployed to a live AWS account.
 
+## What a Real Deployment Would Still Need
+
+- Remote Terraform state backend (S3 + DynamoDB locking) and environment-specific workspaces/tfvars.
+- Provisioning least-privilege non-master MySQL users (`event_ops` and `notifications`) and the separate `notifications` schema, plus populating Secrets Manager values out-of-band.
+- An ACM TLS certificate, Route 53 DNS record pointing to the ALB, and an ECS migration task run before rolling out new images.
+- Amazon MQ Multi-AZ (`ACTIVE_STANDBY_MULTI_AZ`) with RabbitMQ quorum queues, ElastiCache auth token, and CloudWatch alarms/dashboards.
+- Serving the built `frontend/` bundle behind the same domain (CloudFront/ALB path routing) or configuring strict origin-locked CORS/cookie auth.
+
 ---
 
 AI tools were used during development. I directed the design and reviewed the code.

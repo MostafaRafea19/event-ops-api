@@ -8,6 +8,7 @@ use App\Modules\Integration\Contracts\MessagePublisher;
 use App\Modules\Integration\Exceptions\BrokerConnectionException;
 use App\Modules\Integration\Models\OutboxMessage;
 use PhpAmqpLib\Channel\AMQPChannel;
+use PhpAmqpLib\Connection\AMQPSSLConnection;
 use PhpAmqpLib\Connection\AMQPStreamConnection;
 use PhpAmqpLib\Exception\AMQPExceptionInterface;
 use PhpAmqpLib\Message\AMQPMessage;
@@ -29,6 +30,8 @@ final class RabbitMqPublisher implements MessagePublisher
         private readonly string $vhost,
         private readonly string $exchange,
         private readonly float $confirmTimeoutSeconds = 5.0,
+        private readonly bool $useTls = false,
+        private readonly bool $tlsVerifyPeer = true,
     ) {}
 
     public function publish(OutboxMessage $message): void
@@ -132,13 +135,25 @@ final class RabbitMqPublisher implements MessagePublisher
     {
         try {
             if ($this->connection === null || ! $this->connection->isConnected()) {
-                $this->connection = new AMQPStreamConnection(
-                    $this->host,
-                    $this->port,
-                    $this->user,
-                    $this->password,
-                    $this->vhost,
-                );
+                $this->connection = $this->useTls
+                    ? new AMQPSSLConnection(
+                        $this->host,
+                        $this->port,
+                        $this->user,
+                        $this->password,
+                        $this->vhost,
+                        [
+                            'verify_peer' => $this->tlsVerifyPeer,
+                            'verify_peer_name' => $this->tlsVerifyPeer,
+                        ],
+                    )
+                    : new AMQPStreamConnection(
+                        $this->host,
+                        $this->port,
+                        $this->user,
+                        $this->password,
+                        $this->vhost,
+                    );
                 $this->channel = null;
                 $this->exchangeDeclared = false;
             }

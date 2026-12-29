@@ -56,6 +56,11 @@ variable "mq_instance_type" {
   default     = "mq.t3.micro"
 }
 
+variable "acm_certificate_arn" {
+  description = "ARN of the ACM TLS certificate attached to the ALB HTTPS listener."
+  type        = string
+}
+
 variable "mq_admin_password" {
   description = "Initial Amazon MQ admin password supplied out-of-band (never committed)."
   type        = string
