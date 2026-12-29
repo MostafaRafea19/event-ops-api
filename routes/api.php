@@ -9,6 +9,8 @@ use App\Modules\Catalog\Http\Controllers\Partner\EventController as PartnerEvent
 use App\Modules\Ordering\Http\Controllers\Admin\OrderController as AdminOrderController;
 use App\Modules\Ordering\Http\Controllers\Admin\SalesSummaryController as AdminSalesSummaryController;
 use App\Modules\Ordering\Http\Controllers\Partner\OrderController as PartnerOrderController;
+use App\Modules\Payments\Http\Controllers\Partner\PaymentController as PartnerPaymentController;
+use App\Modules\Payments\Http\Controllers\WebhookController;
 use App\Modules\Tenancy\Http\Controllers\Admin\MeController;
 use App\Modules\Tenancy\Http\Controllers\Admin\PartnerTokenController;
 use App\Modules\Tenancy\Http\Controllers\Admin\TenantController;
@@ -18,6 +20,7 @@ use Illuminate\Support\Facades\Route;
 
 Route::prefix('v1')->group(function (): void {
     Route::post('/auth/login', [AuthController::class, 'login']);
+    Route::post('/webhooks/payments/{provider}', WebhookController::class);
 
     Route::middleware('auth:sanctum')->group(function (): void {
         Route::post('/auth/logout', [AuthController::class, 'logout']);
@@ -67,6 +70,9 @@ Route::prefix('v1')->group(function (): void {
                 Route::get('/orders/{order}', [PartnerOrderController::class, 'show'])
                     ->whereNumber('order')
                     ->middleware('ability:orders:read');
+                Route::post('/orders/{order}/payments', [PartnerPaymentController::class, 'store'])
+                    ->whereNumber('order')
+                    ->middleware('ability:orders:write');
             });
     });
 });

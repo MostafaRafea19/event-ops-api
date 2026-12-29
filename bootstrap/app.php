@@ -12,6 +12,9 @@ use App\Modules\Ordering\Exceptions\InvalidOrderLineException;
 use App\Modules\Ordering\Exceptions\InvalidOrderTransitionException;
 use App\Modules\Ordering\Exceptions\InvalidPromoCodeException;
 use App\Modules\Ordering\Exceptions\TicketSalesClosedException;
+use App\Modules\Payments\Exceptions\InvalidWebhookPayloadException;
+use App\Modules\Payments\Exceptions\InvalidWebhookSignatureException;
+use App\Modules\Payments\Exceptions\PaymentNotAllowedException;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Auth\AuthenticationException;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
@@ -38,6 +41,7 @@ return Application::configure(basePath: dirname(__DIR__))
     )
     ->withCommands([
         __DIR__.'/../app/Modules/Ordering/Console',
+        __DIR__.'/../app/Modules/Payments/Console',
     ])
     ->withMiddleware(function (Middleware $middleware): void {
         $middleware->alias([
@@ -116,7 +120,23 @@ return Application::configure(basePath: dirname(__DIR__))
             return ProblemDetails::conflict($e->getMessage());
         });
 
-        $exceptions->render(static function (EventNotAvailableException|TicketSalesClosedException|InvalidOrderLineException|InvalidPromoCodeException $e, Request $request) {
+        $exceptions->render(static function (InvalidWebhookSignatureException $e, Request $request) {
+            if (! $request->is('api/*')) {
+                return null;
+            }
+
+            return ProblemDetails::unauthorized($e->getMessage());
+        });
+
+        $exceptions->render(static function (InvalidWebhookPayloadException $e, Request $request) {
+            if (! $request->is('api/*')) {
+                return null;
+            }
+
+            return ProblemDetails::badRequest($e->getMessage());
+        });
+
+        $exceptions->render(static function (EventNotAvailableException|TicketSalesClosedException|InvalidOrderLineException|InvalidPromoCodeException|PaymentNotAllowedException $e, Request $request) {
             if (! $request->is('api/*')) {
                 return null;
             }

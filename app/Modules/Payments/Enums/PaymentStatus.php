@@ -1,0 +1,14 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\Payments\Enums;
+
+enum PaymentStatus: string
+{
+    case Pending = 'pending';
+    case Succeeded = 'succeeded';
+    case Failed = 'failed';
+    case RefundRequired = 'refund_required';
+    case ReviewRequired = 'review_required';
+}
