@@ -7,6 +7,8 @@ namespace App\Providers;
 use App\Http\Responses\ProblemDetails;
 use App\Models\User;
 use App\Modules\Catalog\Pricing\PricingCalculator;
+use App\Modules\Payments\Contracts\PaymentGateway;
+use App\Modules\Payments\Gateways\FakeGateway;
 use App\Modules\Tenancy\Models\PersonalAccessToken;
 use App\Modules\Tenancy\Models\Tenant;
 use App\Modules\Tenancy\Policies\TenantPolicy;
@@ -25,6 +27,14 @@ final class AppServiceProvider extends ServiceProvider
     {
         $this->app->scoped(TenantContext::class);
         $this->app->singleton(PricingCalculator::class, static fn (): PricingCalculator => PricingCalculator::default());
+        $this->app->singleton(PaymentGateway::class, static function (): PaymentGateway {
+            /** @var string $secret */
+            $secret = config('payments.webhook_secret', '');
+            /** @var int $tolerance */
+            $tolerance = (int) config('payments.webhook_tolerance_seconds', 300);
+
+            return new FakeGateway($secret, $tolerance);
+        });
     }
 
     public function boot(): void
