@@ -19,7 +19,8 @@ enum OrderStatus: string
         return match ($this) {
             self::Pending => in_array($target, [self::Paid, self::Expired, self::Cancelled], true),
             self::Expired => in_array($target, [self::Paid, self::RefundRequired], true),
-            self::Paid, self::Cancelled, self::RefundRequired => false,
+            self::Cancelled => $target === self::RefundRequired,
+            self::Paid, self::RefundRequired => false,
         };
     }
 

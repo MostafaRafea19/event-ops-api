@@ -25,6 +25,7 @@ it('allows only valid order status transitions and rejects all others', function
         'pending->cancelled' => true,
         'expired->paid' => true,
         'expired->refund_required' => true,
+        'cancelled->refund_required' => true,
     ];
 
     $cases = [];
