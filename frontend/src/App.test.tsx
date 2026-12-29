@@ -95,6 +95,7 @@ describe('Event Ops Admin Page', () => {
     await signIn(user);
 
     expect(await screen.findByText('Ticket Inventory — Summer Tech Summit')).toBeInTheDocument();
+    await screen.findByText('General Admission');
 
     const inventoryTable = screen.getAllByRole('table')[0]!;
     const row = within(inventoryTable).getByText('General Admission').closest('tr')!;
