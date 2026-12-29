@@ -1,58 +1,80 @@
-<p align="center"><a href="https://laravel.com" target="_blank"><img src="https://raw.githubusercontent.com/laravel/art/master/logo-lockup/5%20SVG/2%20CMYK/1%20Full%20Color/laravel-logolockup-cmyk-red.svg" width="400" alt="Laravel Logo"></a></p>
+# event-ops-api
 
-<p align="center">
-<a href="https://github.com/laravel/framework/actions"><img src="https://github.com/laravel/framework/workflows/tests/badge.svg" alt="Build Status"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/dt/laravel/framework" alt="Total Downloads"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/v/laravel/framework" alt="Latest Stable Version"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/l/laravel/framework" alt="License"></a>
-</p>
+A multi-tenant Laravel 13 / PHP 8.4 API for event organizers to manage events, general-admission ticket inventory, pricing rules, orders, and payments. Runs on MySQL 8.4 by default and passes the full test suite—including real-process concurrency tests—on both MySQL 8.4 and PostgreSQL 17.
 
-## About Laravel
-
-Laravel is a web application framework with expressive, elegant syntax. We believe development must be an enjoyable and creative experience to be truly fulfilling. Laravel takes the pain out of development by easing common tasks used in many web projects, such as:
-
-- [Simple, fast routing engine](https://laravel.com/docs/routing).
-- [Powerful dependency injection container](https://laravel.com/docs/container).
-- Multiple back-ends for [session](https://laravel.com/docs/session) and [cache](https://laravel.com/docs/cache) storage.
-- Expressive, intuitive [database ORM](https://laravel.com/docs/eloquent).
-- Database agnostic [schema migrations](https://laravel.com/docs/migrations).
-- [Robust background job processing](https://laravel.com/docs/queues).
-- [Real-time event broadcasting](https://laravel.com/docs/broadcasting).
-
-Laravel is accessible, powerful, and provides tools required for large, robust applications.
-
-## Learning Laravel
-
-Laravel has the most extensive and thorough [documentation](https://laravel.com/docs) and video tutorial library of all modern web application frameworks, making it a breeze to get started with the framework.
-
-In addition, [Laracasts](https://laracasts.com) contains thousands of video tutorials on a range of topics including Laravel, modern PHP, unit testing, and JavaScript. Boost your skills by digging into our comprehensive video library.
-
-You can also watch bite-sized lessons with real-world projects on [Laravel Learn](https://laravel.com/learn), where you will be guided through building a Laravel application from scratch while learning PHP fundamentals.
-
-## Agentic Development
-
-Laravel's predictable structure and conventions make it ideal for AI coding agents like Claude Code, Cursor, and GitHub Copilot. Install [Laravel Boost](https://laravel.com/docs/ai) to supercharge your AI workflow:
+## Quick Start
 
 ```bash
-composer require laravel/boost --dev
-
-php artisan boost:install
+git clone git@github.com:MostafaRafea19/event-ops-api.git && cd event-ops-api
+make setup      # builds containers, installs dependencies, migrates, seeds two demo tenants
+make test       # runs Pest (Unit, Feature, Concurrency) on both MySQL 8.4 and PostgreSQL 17
+make lint       # runs Pint (strict_types) and Larastan (level 8)
 ```
 
-Boost provides your agent 15+ tools and skills that help agents build Laravel applications while following best practices.
+The API is served at `http://localhost:8088` (override with `APP_PORT`). Seeded demo accounts: `owner@acme.test`, `viewer@acme.test`, and `admin@horizon.test` (password: `password`).
 
-## Contributing
+## Background
 
-Thank you for considering contributing to the Laravel framework! The contribution guide can be found in the [Laravel documentation](https://laravel.com/docs/contributions).
+This is an independent sample that I built for demonstration. It covers a similar problem area to WbkPro, a multi-tenant Laravel admin API I helped deliver at Webook for managing events, inventory, pricing and orders. The design and code here are new: it contains no Webook code, data or internal details, and it does not describe how WbkPro is implemented.
 
-## Code of Conduct
+## Order, Hold, Payment, Expiry & Refund Flow
 
-In order to ensure that the Laravel community is welcoming to all, please review and abide by the [Code of Conduct](https://laravel.com/docs/contributions#code-of-conduct).
+```mermaid
+stateDiagram-v2
+    [*] --> pending : PlaceOrderHold (10m hold, held += qty)
+    [*] --> paid : PlaceOrderHold (zero-total order, sold += qty)
 
-## Security Vulnerabilities
+    pending --> paid : payment.succeeded (held -= qty, sold += qty)
+    pending --> expired : orders:expire-holds (held -= qty)
+    pending --> cancelled : Admin cancel (held -= qty)
 
-If you discover a security vulnerability within Laravel, please send an e-mail to Taylor Otwell via [taylor@laravel.com](mailto:taylor@laravel.com). All security vulnerabilities will be promptly addressed.
+    expired --> paid : Late payment.succeeded & stock left (sold += qty)
+    expired --> refund_required : Late payment.succeeded & no stock left
+    cancelled --> refund_required : Late payment.succeeded after cancel
 
-## License
+    paid --> [*]
+    refund_required --> [*]
+```
 
-The Laravel framework is open-sourced software licensed under the [MIT license](https://opensource.org/licenses/MIT).
+## Where to Look First
+
+1. [PlaceOrderHold.php](app/Modules/Ordering/Actions/PlaceOrderHold.php) — single-transaction hold with shared event lock, ascending-ID `FOR UPDATE` locks, half-open sales windows, and price snapshots.
+2. [PlaceIdempotentOrder.php](app/Modules/Ordering/Actions/PlaceIdempotentOrder.php) — transactional idempotency key claim scoped to `(tenant_id, token_id, idempotency_key)` with SHA-256 payload hashing and concurrent-request replay.
+3. [ProcessWebhookEvent.php](app/Modules/Payments/Actions/ProcessWebhookEvent.php) — HMAC-verified webhook settlement with strict lock ordering (`webhook_events` → `payments` → `orders` → `ticket_types` by ID), late-payment stock re-claim, and refund/review flagging.
+4. [PricingCalculator.php](app/Modules/Catalog/Pricing/PricingCalculator.php) — strategy pipeline (`BasePrice` → `EarlyBird` → `PercentagePromo`) using integer minor units and float-free half-up rounding (`Money::percentageHalfUp`).
+5. [PlaceOrderHoldConcurrencyTest.php](tests/Concurrency/PlaceOrderHoldConcurrencyTest.php) — real parallel PHP processes on committed data proving zero overselling and deadlock-free opposite-order locking on MySQL 8.4 and PostgreSQL 17.
+
+## Key Decisions
+
+- **Modular monolith** (`app/Modules/{Tenancy,Catalog,Ordering,Payments}`): thin controllers → Form Requests → action classes → Eloquent, with RFC 9457 `application/problem+json` errors and `Model::shouldBeStrict()` to catch N+1 queries.
+- **Single-database multi-tenancy**: every tenant-owned table carries `tenant_id`, enforced in SQL by composite foreign keys (`(event_id, tenant_id)`, `(ticket_type_id, event_id)`, `(order_id, tenant_id)`), and cross-tenant lookups return `404`.
+- **Pessimistic locking + DB `CHECK` constraints**: all flows lock in the same order (`orders` before `ticket_types` by ascending `id`), backed by named SQL `CHECK` constraints (`held_quantity + sold_quantity <= capacity`, non-negative balances, valid windows).
+- **Fail-closed token separation**: Sanctum tokens carry an explicit `token_type` (`admin` vs `partner`); partner tokens are tenant-bound with abilities and independent per-token rate limits.
+- **Webhook safety**: HMAC-SHA256 over `timestamp.raw_body` with `hash_equals` and a 5-minute tolerance; tenant/order are resolved only from our own `payments` row; persist-then-dispatch with a 5-minute grace recovery command (`payments:recover-webhooks`).
+
+## Testing
+
+- **Unit**: integer money rounding, half-open timezone pricing boundaries, `OrderStatus` transition matrix, `TenantRole` capabilities.
+- **Feature**: auth, fail-closed tokens, cross-tenant `404` isolation, direct-SQL `CHECK` and composite FK constraint tests (asserting exact constraint names on both engines), idempotency, expiry, cancel, and every webhook outcome.
+- **Concurrency** (`tests/Concurrency/`): spawns real parallel PHP processes against committed data (not wrapped in `RefreshDatabase`), pre-connects to the DB, synchronizes on a shared `start_at` barrier, and verifies:
+  - 5 processes competing for the last ticket → exactly 1 wins.
+  - 15 rounds of opposite-order `(A, B)` vs `(B, A)` holds → zero deadlocks.
+  - Parallel expiry workers, expiry vs cancel, 5 simultaneous same-key requests (both succeeding and failing), 5 simultaneous identical webhooks, and payment vs expiry races.
+- Every test run prints `DB::getDriverName()` and `SELECT version()` and asserts against `EXPECTED_DB_DRIVER` on both MySQL 8.4 and PostgreSQL 17 in CI.
+
+## Known Limits
+
+- General admission only (quantities per ticket type, no seat maps).
+- Single-currency per event (locked once ticket types exist; no multi-currency FX conversion).
+- Payment integration ships with `FakeGateway` only; refunds and review-flagged payments are recorded as states for operational follow-up rather than auto-refunded.
+
+## In Progress
+
+- Transactional outbox + RabbitMQ + standalone `services/notifications` consumer
+- React + TypeScript + Vite admin inventory/pricing page
+- OpenAPI 3.1 specification + CI linting and Architecture Decision Records (`docs/adr/`)
+- AWS Terraform outline (`infra/terraform/`)
+
+---
+
+AI tools were used during development. I directed the design and reviewed the code.
